@@ -57,13 +57,25 @@ import {
   UserCheck,
   RefreshCw,
   Sparkles,
+  Printer,
 } from "lucide-react";
+import { BillSettingsTab } from "@/components/billing/bill-settings-tab";
 
 export default function AdminSettingsPage() {
   const router = useRouter();
   const { toast } = useToast();
   const [session, setSession] = useState<SessionData | null>(null);
   const [isLoadingPage, setIsLoadingPage] = useState(true);
+  const [activeTab, setActiveTab] = useState("staff");
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const tabParam = new URLSearchParams(window.location.search).get("tab");
+      if (tabParam === "billing" || tabParam === "owners" || tabParam === "staff") {
+        setActiveTab(tabParam);
+      }
+    }
+  }, []);
 
   // Owners State
   const [ownerEmails, setOwnerEmails] = useState<string[]>([]);
@@ -462,21 +474,25 @@ export default function AdminSettingsPage() {
       </div>
 
       {/* Tabs */}
-      <Tabs defaultValue="staff" className="w-full space-y-6">
-        <TabsList className="grid w-full sm:w-[450px] grid-cols-2">
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full space-y-6">
+        <TabsList className="grid w-full sm:w-auto sm:inline-grid grid-cols-3">
           <TabsTrigger value="staff" className="flex items-center gap-2">
             <Users className="h-4 w-4" />
-            <span>Staff Credentials</span>
-            <Badge variant="secondary" className="ml-1 text-xs">
+            <span className="truncate">Staff Credentials</span>
+            <Badge variant="secondary" className="ml-1 text-xs hidden sm:inline-flex">
               {staffMembers.length}
             </Badge>
           </TabsTrigger>
           <TabsTrigger value="owners" className="flex items-center gap-2">
             <UserCheck className="h-4 w-4" />
-            <span>Store Owners</span>
-            <Badge variant="secondary" className="ml-1 text-xs">
+            <span className="truncate">Store Owners</span>
+            <Badge variant="secondary" className="ml-1 text-xs hidden sm:inline-flex">
               {ownerEmails.length}
             </Badge>
+          </TabsTrigger>
+          <TabsTrigger value="billing" className="flex items-center gap-2">
+            <Printer className="h-4 w-4" />
+            <span className="truncate">Bill &amp; Print Layout</span>
           </TabsTrigger>
         </TabsList>
 
@@ -857,6 +873,13 @@ export default function AdminSettingsPage() {
               </div>
             </CardContent>
           </Card>
+        </TabsContent>
+
+        {/* ========================================================================= */}
+        {/* TAB 3: BILL & PRINT LAYOUT (A4 WHOLESALE & THERMAL 80MM) */}
+        {/* ========================================================================= */}
+        <TabsContent value="billing" className="space-y-6">
+          <BillSettingsTab />
         </TabsContent>
       </Tabs>
 

@@ -5,10 +5,14 @@ import { revalidatePath } from "next/cache";
 import { doc, getDoc, setDoc, updateDoc, deleteDoc, arrayUnion, arrayRemove, collection, query, where, getDocs, Timestamp, writeBatch, runTransaction } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { getSession, type SessionData } from "@/app/login/actions";
-import type { StaffMember, StaffMemberInput } from "@/lib/types";
+import type { StaffMember, StaffMemberInput, InvoiceSettings } from "@/lib/types";
+import { DEFAULT_INVOICE_SETTINGS, resolveInvoiceSettings } from "@/lib/invoice-settings";
+import { getFromMemoryCache, setMemoryCache, invalidateMemoryCache } from "@/lib/memory-cache";
 
 const APP_SETTINGS_COLLECTION = "app_settings";
 const ROLE_MANAGEMENT_DOC = "role_management";
+const INVOICE_SETTINGS_DOC = "invoice_settings";
+const INVOICE_SETTINGS_CACHE_KEY = "invoice_settings";
 const USERS_COLLECTION = "users";
 const STAFF_MEMBERS_COLLECTION = "staff_members";
 
@@ -681,6 +685,114 @@ export async function deleteStaffMemberAction(id: string): Promise<{ success: bo
     return {
       success: false,
       message: `Failed to delete staff member: ${error instanceof Error ? error.message : "Unknown error"}`,
+    };
+  }
+}
+
+// --- Invoice & Print Layout Settings (Store-wide, managed by Admin) ---
+
+export async function getInvoiceSettingsAction(): Promise<InvoiceSettings> {
+  const session = await getSession();
+  const sessionFallback = session
+    ? {
+        shopName: session.shopName,
+        shopAddress: session.shopAddress,
+        shopContact: session.shopContact,
+        invoicePrimaryColor: session.invoicePrimaryColor,
+      }
+    : null;
+
+  const cached = getFromMemoryCache<Partial<InvoiceSettings>>(INVOICE_SETTINGS_CACHE_KEY);
+  if (cached) {
+    return resolveInvoiceSettings(cached, sessionFallback);
+  }
+
+  if (!db) {
+    return resolveInvoiceSettings(DEFAULT_INVOICE_SETTINGS, sessionFallback);
+  }
+
+  try {
+    const docRef = doc(db, APP_SETTINGS_COLLECTION, INVOICE_SETTINGS_DOC);
+    const docSnap = await getDoc(docRef);
+    if (docSnap.exists()) {
+      const data = docSnap.data() as Partial<InvoiceSettings>;
+      setMemoryCache(INVOICE_SETTINGS_CACHE_KEY, data, 120);
+      return resolveInvoiceSettings(data, sessionFallback);
+    }
+    return resolveInvoiceSettings(null, sessionFallback);
+  } catch (error) {
+    console.error("Error fetching invoice settings:", error);
+    return resolveInvoiceSettings(null, sessionFallback);
+  }
+}
+
+export async function saveInvoiceSettingsAction(
+  input: Omit<InvoiceSettings, "updatedAt">
+): Promise<{ success: boolean; message: string; settings?: InvoiceSettings }> {
+  try {
+    await verifyOwner();
+    if (!db) {
+      return { success: false, message: "Database service not available." };
+    }
+
+    const color =
+      input.invoicePrimaryColor && /^#[0-9A-F]{6}$/i.test(input.invoicePrimaryColor)
+        ? input.invoicePrimaryColor
+        : DEFAULT_INVOICE_SETTINGS.invoicePrimaryColor;
+
+    const cleanedTerms = Array.isArray(input.termsAndConditions)
+      ? input.termsAndConditions.map((t) => String(t).trim()).filter(Boolean)
+      : DEFAULT_INVOICE_SETTINGS.termsAndConditions;
+
+    const payload: InvoiceSettings = {
+      shopName: (input.shopName || "").trim() || DEFAULT_INVOICE_SETTINGS.shopName,
+      shopTagline: (input.shopTagline || "").trim(),
+      shopAddress: (input.shopAddress || "").trim(),
+      shopContact: (input.shopContact || "").trim(),
+      gstNumber: (input.gstNumber || "").trim().toUpperCase(),
+      invoicePrimaryColor: color,
+      invoicePrefix: (input.invoicePrefix || "").trim().toUpperCase().slice(0, 10),
+      defaultPrintMode: input.defaultPrintMode === "a4" ? "a4" : "thermal80",
+      bankName: (input.bankName || "").trim(),
+      bankAccountNumber: (input.bankAccountNumber || "").trim(),
+      bankIfscCode: (input.bankIfscCode || "").trim().toUpperCase(),
+      bankAccountHolder: (input.bankAccountHolder || "").trim(),
+      upiId: (input.upiId || "").trim(),
+      termsAndConditions: cleanedTerms,
+      footerNote: (input.footerNote || "").trim(),
+      thermalHeaderNote: (input.thermalHeaderNote || "").trim(),
+      showBankDetails: Boolean(input.showBankDetails),
+      showUpiOnBill: Boolean(input.showUpiOnBill),
+      showQrCode: Boolean(input.showQrCode),
+      showAmountInWords: Boolean(input.showAmountInWords),
+      showPaymentDetails: Boolean(input.showPaymentDetails),
+      showTerms: Boolean(input.showTerms),
+      showSignatory: Boolean(input.showSignatory),
+      showRecordedBy: Boolean(input.showRecordedBy),
+      showBillType: Boolean(input.showBillType),
+      showNotes: Boolean(input.showNotes),
+      showItemSerialNo: Boolean(input.showItemSerialNo),
+      updatedAt: new Date().toISOString(),
+    };
+
+    const docRef = doc(db, APP_SETTINGS_COLLECTION, INVOICE_SETTINGS_DOC);
+    await setDoc(docRef, payload, { merge: true });
+
+    invalidateMemoryCache(INVOICE_SETTINGS_CACHE_KEY);
+    revalidatePath("/admin/settings");
+    revalidatePath("/sales");
+    revalidatePath("/sales/[id]", "page");
+
+    return {
+      success: true,
+      message: "Bill & print layout settings saved for all staff and devices.",
+      settings: payload,
+    };
+  } catch (error) {
+    console.error("Error saving invoice settings:", error);
+    return {
+      success: false,
+      message: `Failed to save bill settings: ${error instanceof Error ? error.message : "Unknown error"}`,
     };
   }
 }

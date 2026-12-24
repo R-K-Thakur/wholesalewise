@@ -7,6 +7,7 @@ import { getProductsAction } from "./actions";
 import { getSession } from "@/app/login/actions";
 import { ProductListClientContent } from "./product-list-client-content";
 
+export const dynamic = 'force-dynamic';
 
 export default async function ProductsPage() {
   const [products, session] = await Promise.all([

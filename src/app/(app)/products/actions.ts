@@ -178,11 +178,14 @@ const getProductsCached = unstable_cache(
 );
 
 export async function getProductsAction(): Promise<Product[]> {
-  const memoryCached = getFromMemoryCache<Product[]>('products');
-  if (memoryCached) return memoryCached;
-  const products = await getProductsCached();
-  setMemoryCache('products', products, 60);
-  return products;
+  try {
+    const q = query(collection(db, PRODUCTS_COLLECTION), orderBy("createdAt", "desc"));
+    const querySnapshot = await getDocs(q);
+    return querySnapshot.docs.map(mapDocToProduct);
+  } catch (error) {
+    console.error("Error fetching live products from Firestore:", error);
+    return [];
+  }
 }
 
 export async function getProductByIdAction(id: string): Promise<Product | undefined> {

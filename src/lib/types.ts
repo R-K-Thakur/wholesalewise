@@ -346,3 +346,37 @@ export interface StaffMemberInput {
   notes?: string;
 }
 
+// ==================== Invoice & Print Layout Settings ====================
+export type BillPrintMode = 'thermal80' | 'a4';
+
+export interface InvoiceSettings {
+  shopName: string;
+  shopTagline: string;
+  shopAddress: string;
+  shopContact: string;
+  gstNumber: string;
+  invoicePrimaryColor: string;
+  invoicePrefix: string;
+  defaultPrintMode: BillPrintMode;
+  bankName: string;
+  bankAccountNumber: string;
+  bankIfscCode: string;
+  bankAccountHolder: string;
+  upiId: string;
+  termsAndConditions: string[];
+  footerNote: string;
+  thermalHeaderNote: string;
+  showBankDetails: boolean;
+  showUpiOnBill: boolean;
+  showQrCode: boolean;
+  showAmountInWords: boolean;
+  showPaymentDetails: boolean;
+  showTerms: boolean;
+  showSignatory: boolean;
+  showRecordedBy: boolean;
+  showBillType: boolean;
+  showNotes: boolean;
+  showItemSerialNo: boolean;
+  updatedAt?: string;
+}
+

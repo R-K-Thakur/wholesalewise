@@ -13,14 +13,18 @@ import {
   DialogFooter,
   DialogDescription
 } from "@/components/ui/dialog";
-import { ArrowLeft, Printer, Eye, Loader2, Edit, PlusCircle, UserCircle, QrCode, Pencil, FileText, RotateCcw } from 'lucide-react';
+import { ArrowLeft, Printer, Eye, Loader2, Edit, PlusCircle, UserCircle, Pencil, FileText, RotateCcw, Receipt, Download, Settings2 } from 'lucide-react';
 import { getSaleByIdAction, updateSalePaymentStatusAction, recordAdditionalPaymentAction, type UpdateSaleStatusPayload, updateSaleCustomerNameAction } from '../actions';
 import { getSaleReturnsForSaleAction } from '../returns/actions';
-import type { Sale, PaymentTransaction, RecordAdditionalPaymentPayload, SaleReturn } from '@/lib/types';
+import { getInvoiceSettingsAction } from '@/app/(app)/admin/actions';
+import type { Sale, PaymentTransaction, RecordAdditionalPaymentPayload, SaleReturn, InvoiceSettings, BillPrintMode } from '@/lib/types';
+import { DEFAULT_INVOICE_SETTINGS, formatAmountInWords, formatBillNumber, hexToRgb, resolveInvoiceSettings } from '@/lib/invoice-settings';
+import { WholesaleA4BillTemplate, Thermal80mmReceiptTemplate, triggerDirectPrint } from '@/components/billing/bill-print-templates';
 import { APP_NAME } from '@/lib/constants';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { useEffect, useState, useMemo, type FormEvent } from 'react';
+import { createPortal, flushSync } from 'react-dom';
 import { useParams, useRouter } from 'next/navigation';
 import { getSession, type SessionData } from '@/app/login/actions';
 import { Badge } from "@/components/ui/badge";
@@ -114,6 +118,9 @@ export default function SaleDetailPage() {
   const { toast } = useToast();
 
   const [documentType, setDocumentType] = useState<DocumentType>('Invoice');
+  const [invoiceSettings, setInvoiceSettings] = useState<InvoiceSettings>(DEFAULT_INVOICE_SETTINGS);
+  const [activePrintMode, setActivePrintMode] = useState<BillPrintMode | null>(null);
+  const [isMounted, setIsMounted] = useState(false);
 
   const [isProcessingA4Pdf, setIsProcessingA4Pdf] = useState(false);
   const [isA4PreviewModalOpen, setIsA4PreviewModalOpen] = useState(false);
@@ -142,6 +149,7 @@ export default function SaleDetailPage() {
   const [pageUrlForQr, setPageUrlForQr] = useState<string>("");
 
   useEffect(() => {
+    setIsMounted(true);
     if (typeof window !== "undefined") {
       setPageUrlForQr(window.location.href);
     }
@@ -169,14 +177,16 @@ export default function SaleDetailPage() {
       setSale(null);
       if (saleId) {
         try {
-          const [fetchedSale, currentSession, fetchedReturns] = await Promise.all([
+          const [fetchedSale, currentSession, fetchedReturns, fetchedInvoiceSettings] = await Promise.all([
             getSaleByIdAction(saleId),
             getSession(),
             getSaleReturnsForSaleAction(saleId),
+            getInvoiceSettingsAction(),
           ]);
           setSale(fetchedSale);
           setSession(currentSession);
           setReturnsHistory(fetchedReturns);
+          setInvoiceSettings(resolveInvoiceSettings(fetchedInvoiceSettings, currentSession));
           if (fetchedSale) {
             setEditingCustomerName(fetchedSale.customerName || "");
             if (fetchedSale.totalAmountDue > EPSILON) {
@@ -199,12 +209,20 @@ export default function SaleDetailPage() {
 
   const currentShopDetails = useMemo((): ShopDetails => {
     return {
-      shopName: session?.shopName,
-      shopAddress: session?.shopAddress,
-      shopContact: session?.shopContact,
-      invoicePrimaryColor: session?.invoicePrimaryColor,
+      shopName: invoiceSettings.shopName || session?.shopName,
+      shopAddress: invoiceSettings.shopAddress || session?.shopAddress,
+      shopContact: invoiceSettings.shopContact || session?.shopContact,
+      invoicePrimaryColor: invoiceSettings.invoicePrimaryColor || session?.invoicePrimaryColor,
     };
-  }, [session]);
+  }, [invoiceSettings, session]);
+
+  const handleDirectPrint = (mode: BillPrintMode) => {
+    triggerDirectPrint(mode, (nextMode) => {
+      flushSync(() => {
+        setActivePrintMode(nextMode);
+      });
+    });
+  };
 
   const canEditCustomerName = useMemo(() => {
     if (!sale || !session) return false;
@@ -251,96 +269,148 @@ export default function SaleDetailPage() {
     if (!sale) return;
     if (outputType === 'datauristring') setIsProcessingA4Pdf(true);
 
-    const shopName = options?.shopDetails?.shopName || APP_NAME;
-    const shopAddress = options?.shopDetails?.shopAddress;
-    const shopContact = options?.shopDetails?.shopContact;
-    const accentColor = options?.shopDetails?.invoicePrimaryColor || "#73A7B3"; // Default Muted Teal
+    const cfg = invoiceSettings;
+    const shopName = cfg.shopName || options?.shopDetails?.shopName || APP_NAME;
+    const shopAddress = cfg.shopAddress || options?.shopDetails?.shopAddress;
+    const shopContact = cfg.shopContact || options?.shopDetails?.shopContact;
+    const accentHex = cfg.invoicePrimaryColor || options?.shopDetails?.invoicePrimaryColor || "#1e3a5f";
+    const accentRgb = hexToRgb(accentHex);
     const docType = options?.documentType || 'Invoice';
-
+    const billNo = formatBillNumber(sale.id, cfg.invoicePrefix);
 
     try {
       const doc = new jsPDF({ unit: "pt", format: "a4" }) as jsPDFWithAutoTable;
       const pageWidth = doc.internal.pageSize.getWidth();
       const pageHeight = doc.internal.pageSize.getHeight();
-      const margin = 20;
+      const margin = 24;
       const contentWidth = pageWidth - 2 * margin;
-      const contentBottomLimit = pageHeight - margin; 
+      const contentBottomLimit = pageHeight - 28;
 
-      let currentY = margin;
+      // Top accent stripe
+      doc.setFillColor(accentRgb[0], accentRgb[1], accentRgb[2]);
+      doc.rect(0, 0, pageWidth, 8, 'F');
+
+      let currentY = margin + 10;
 
       // ---- HEADER ----
-      doc.setFontSize(14);
+      doc.setFontSize(17);
       doc.setFont('helvetica', 'bold');
+      doc.setTextColor(accentRgb[0], accentRgb[1], accentRgb[2]);
       doc.text(shopName.toUpperCase(), margin, currentY);
-      currentY += 14;
 
-      if (shopAddress) {
-        doc.setFontSize(8);
-        doc.setFont('helvetica', 'normal');
-        const addressLines = doc.splitTextToSize(shopAddress, contentWidth * 0.7);
-        doc.text(addressLines, margin, currentY);
-        currentY += (addressLines.length * 8) + 2;
+      // Right Document Badge
+      const docBadgeText = docType === 'Invoice'
+        ? (sale.saleType === 'retail' ? 'CASH MEMO / BILL' : 'WHOLESALE INVOICE')
+        : docType.toUpperCase();
+      doc.setFontSize(10);
+      const badgeW = doc.getTextWidth(docBadgeText) + 22;
+      doc.setFillColor(accentRgb[0], accentRgb[1], accentRgb[2]);
+      doc.roundedRect(pageWidth - margin - badgeW, currentY - 13, badgeW, 20, 3, 3, 'F');
+      doc.setTextColor(255, 255, 255);
+      doc.text(docBadgeText, pageWidth - margin - badgeW / 2, currentY, { align: 'center' });
+
+      if (cfg.showBillType) {
+        doc.setFontSize(7.5);
+        doc.setTextColor(accentRgb[0], accentRgb[1], accentRgb[2]);
+        doc.text(sale.saleType === 'retail' ? 'RETAIL SALE' : 'WHOLESALE SALE', pageWidth - margin, currentY + 18, { align: 'right' });
       }
 
-      if (shopContact) {
-        doc.setFontSize(8);
-        doc.setFont('helvetica', 'normal');
-        doc.text(shopContact, margin, currentY);
-        currentY += 10;
-      }
-      currentY += 3;
+      doc.setTextColor(60, 60, 60);
+      currentY += 13;
 
-      doc.setFontSize(11);
-      doc.setFont('helvetica', 'bold');
-      doc.text(docType.toUpperCase(), pageWidth / 2, currentY, { align: 'center' });
-      currentY += 18;
-
-      // ---- BILLING & INVOICE DETAILS ----
-      const detailsStartY = currentY;
-      const halfContentWidth = contentWidth / 2;
-      const detailRowHeight = 11;
-      const labelWidth = 60;
-
-      doc.setFontSize(8);
-      doc.setFont('helvetica', 'bold');
-      doc.text("BILL TO:", margin, currentY);
-      currentY += detailRowHeight;
-      doc.setFont('helvetica', 'normal');
-      doc.text(sale.customerName || "N/A", margin, currentY, { maxWidth: halfContentWidth - 15 });
-      
-      let tempY = detailsStartY;
-      const invoiceDetailsX = margin + halfContentWidth + 20;
-
-      const addDetailRow = (label: string, value: string) => {
+      if (cfg.shopTagline && cfg.shopTagline.trim() !== '') {
+        doc.setFontSize(8.5);
         doc.setFont('helvetica', 'bold');
-        doc.text(label, invoiceDetailsX, tempY);
-        doc.setFont('helvetica', 'normal');
-        doc.text(value, invoiceDetailsX + labelWidth, tempY, { maxWidth: halfContentWidth - labelWidth - 25 });
-        tempY += detailRowHeight;
-      };
-      
-      const invoiceDateTime = sale.createdAt ? new Date(sale.createdAt) : new Date(sale.saleDate);
-      addDetailRow(`${docType} No:`, sale.id.substring(0, 12).toUpperCase());
-      addDetailRow("Date & Time:", format(invoiceDateTime, "dd/MM/yyyy HH:mm:ss"));
-      addDetailRow("Bill Type:", sale.saleType === 'retail' ? 'Retail Bill' : 'Wholesale Bill');
-      
-      currentY = Math.max(currentY + detailRowHeight, tempY);
-      doc.setDrawColor(180, 180, 180);
+        doc.text(cfg.shopTagline, margin, currentY);
+        currentY += 11;
+      }
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+      if (shopAddress) {
+        const addressLines = doc.splitTextToSize(shopAddress, contentWidth * 0.62);
+        doc.text(addressLines, margin, currentY);
+        currentY += (addressLines.length * 10) + 1;
+      }
+
+      const contactParts: string[] = [];
+      if (shopContact) contactParts.push(`Contact: ${shopContact}`);
+      if (cfg.gstNumber && cfg.gstNumber.trim() !== '') contactParts.push(`GSTIN: ${cfg.gstNumber}`);
+      if (contactParts.length > 0) {
+        doc.text(contactParts.join('   |   '), margin, currentY);
+        currentY += 11;
+      }
+
+      currentY = Math.max(currentY + 4, 84);
+      doc.setDrawColor(accentRgb[0], accentRgb[1], accentRgb[2]);
+      doc.setLineWidth(1.5);
       doc.line(margin, currentY, pageWidth - margin, currentY);
       currentY += 12;
 
+      // ---- BILLING & INVOICE DETAILS BOXES ----
+      const boxGap = 12;
+      const leftBoxW = contentWidth * 0.54;
+      const rightBoxW = contentWidth - leftBoxW - boxGap;
+      const boxH = 48;
+
+      doc.setFillColor(249, 250, 251);
+      doc.setDrawColor(209, 213, 219);
+      doc.setLineWidth(0.6);
+      doc.roundedRect(margin, currentY, leftBoxW, boxH, 4, 4, 'FD');
+      doc.roundedRect(margin + leftBoxW + boxGap, currentY, rightBoxW, boxH, 4, 4, 'FD');
+
+      doc.setFontSize(7);
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(accentRgb[0], accentRgb[1], accentRgb[2]);
+      doc.text("BILL TO", margin + 9, currentY + 13);
+
+      doc.setFontSize(9.5);
+      doc.setTextColor(17, 24, 39);
+      doc.text(sale.customerName?.trim() || "Walk-in Customer", margin + 9, currentY + 26, { maxWidth: leftBoxW - 18 });
+      if (sale.customerPhone?.trim()) {
+        doc.setFontSize(8);
+        doc.setFont('helvetica', 'normal');
+        doc.setTextColor(55, 65, 81);
+        doc.text(`Phone: ${sale.customerPhone}`, margin + 9, currentY + 38);
+      }
+
+      const rightX = margin + leftBoxW + boxGap + 9;
+      const rightValX = margin + contentWidth - 9;
+      const invoiceDateTime = sale.createdAt ? new Date(sale.createdAt) : new Date(sale.saleDate);
+      doc.setFontSize(8);
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(75, 85, 99);
+      doc.text(`${docType} No:`, rightX, currentY + 15);
+      doc.setTextColor(17, 24, 39);
+      doc.text(billNo, rightValX, currentY + 15, { align: 'right' });
+
+      doc.setTextColor(75, 85, 99);
+      doc.text("Date & Time:", rightX, currentY + 28);
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(17, 24, 39);
+      doc.text(format(invoiceDateTime, "dd/MM/yyyy, hh:mm a"), rightValX, currentY + 28, { align: 'right' });
+
+      if (cfg.showPaymentDetails && docType === 'Invoice') {
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(75, 85, 99);
+        doc.text("Payment / Status:", rightX, currentY + 41);
+        doc.setTextColor(sale.paymentStatus === 'paid' ? 21 : (sale.paymentStatus === 'partially_paid' ? 180 : 185), sale.paymentStatus === 'paid' ? 128 : (sale.paymentStatus === 'partially_paid' ? 83 : 28), sale.paymentStatus === 'paid' ? 61 : (sale.paymentStatus === 'partially_paid' ? 9 : 28));
+        doc.text(`${displayPaymentMethod} • ${sale.paymentStatus.replace('_', ' ').toUpperCase()}`, rightValX, currentY + 41, { align: 'right' });
+      }
+
+      currentY += boxH + 12;
+
       // ---- ITEMS TABLE ----
-      const tableColumns = ["#", "Item Description", "Qty", "Unit", "Rate (Rs.)", "Amount (Rs.)"];
-      const tableRows: (string | number)[][] = [];
-      sale.items.forEach((item, index) => {
-        tableRows.push([
-          index + 1,
-          item.productNameSnapshot,
-          item.quantitySold.toFixed(2),
-          item.soldUnit.toUpperCase(),
-          item.pricePerUnitSold.toFixed(2),
-          item.total.toFixed(2)
-        ]);
+      const showSr = cfg.showItemSerialNo;
+      const tableColumns = showSr
+        ? ["#", "Item Description", "Qty", "Unit", "Rate (Rs.)", "Amount (Rs.)"]
+        : ["Item Description", "Qty", "Unit", "Rate (Rs.)", "Amount (Rs.)"];
+
+      const tableRows: (string | number)[][] = sale.items.map((item, index) => {
+        const qtyLabel = Number.isInteger(item.quantitySold) ? item.quantitySold : item.quantitySold.toFixed(2);
+        return showSr
+          ? [index + 1, item.productNameSnapshot, qtyLabel, item.soldUnit.toUpperCase(), item.pricePerUnitSold.toFixed(2), item.total.toFixed(2)]
+          : [item.productNameSnapshot, qtyLabel, item.soldUnit.toUpperCase(), item.pricePerUnitSold.toFixed(2), item.total.toFixed(2)];
       });
 
       const addNewPageIfNeeded = (estimatedHeightOfNextBlock: number) => {
@@ -350,127 +420,245 @@ export default function SaleDetailPage() {
         }
       };
 
+      const colStyles: Record<number, any> = showSr
+        ? {
+            0: { halign: 'center', cellWidth: 26 },
+            1: { halign: 'left', cellWidth: 'auto', fontStyle: 'bold' },
+            2: { halign: 'right', cellWidth: 44 },
+            3: { halign: 'center', cellWidth: 44 },
+            4: { halign: 'right', cellWidth: 66 },
+            5: { halign: 'right', cellWidth: 78, fontStyle: 'bold' },
+          }
+        : {
+            0: { halign: 'left', cellWidth: 'auto', fontStyle: 'bold' },
+            1: { halign: 'right', cellWidth: 48 },
+            2: { halign: 'center', cellWidth: 48 },
+            3: { halign: 'right', cellWidth: 70 },
+            4: { halign: 'right', cellWidth: 82, fontStyle: 'bold' },
+          };
+
+      const itemsSubtotal = sale.items.reduce((sum, item) => sum + item.total, 0);
+      const totalQty = sale.items.reduce((sum, item) => sum + item.quantitySold, 0);
+      const totalQtyLabel = Number.isInteger(totalQty) ? totalQty : totalQty.toFixed(2);
+
       autoTable(doc, {
         head: [tableColumns],
         body: tableRows,
+        foot: [
+          showSr
+            ? ['', `Total Items: ${sale.items.length}`, totalQtyLabel, '', 'Subtotal:', `Rs. ${itemsSubtotal.toFixed(2)}`]
+            : [`Total Items: ${sale.items.length}`, totalQtyLabel, '', 'Subtotal:', `Rs. ${itemsSubtotal.toFixed(2)}`],
+        ],
         startY: currentY,
         theme: 'striped',
-        styles: { fontSize: 8, cellPadding: { top: 2, right: 4, bottom: 2, left: 4 }, valign: 'middle', overflow: 'linebreak', lineWidth: 0.2, lineColor: [200, 200, 200] },
-        headStyles: { fillColor: accentColor, textColor: [255, 255, 255], fontStyle: 'bold', halign: 'center' },
-        columnStyles: { 0: { halign: 'center', cellWidth: 25 }, 1: { halign: 'left', cellWidth: 'auto' }, 2: { halign: 'right', cellWidth: 40 }, 3: { halign: 'center', cellWidth: 40 }, 4: { halign: 'right', cellWidth: 65 }, 5: { halign: 'right', cellWidth: 75 } },
-        alternateRowStyles: { fillColor: [245, 245, 245] },
+        styles: {
+          fontSize: 8.5,
+          cellPadding: { top: 4, right: 5, bottom: 4, left: 5 },
+          valign: 'middle',
+          overflow: 'linebreak',
+          lineWidth: 0.3,
+          lineColor: [215, 220, 226],
+          textColor: [17, 24, 39],
+        },
+        headStyles: {
+          fillColor: accentRgb,
+          textColor: [255, 255, 255],
+          fontStyle: 'bold',
+          halign: 'center',
+          fontSize: 8,
+        },
+        footStyles: {
+          fillColor: [243, 244, 246],
+          textColor: [17, 24, 39],
+          fontStyle: 'bold',
+          fontSize: 8.5,
+        },
+        columnStyles: colStyles,
+        alternateRowStyles: { fillColor: [248, 250, 252] },
         margin: { left: margin, right: margin },
-        tableLineColor: [180, 180, 180],
-        tableLineWidth: 0.5,
+        tableLineColor: accentRgb,
+        tableLineWidth: 0.6,
         didDrawPage: (data) => {
-            if (data.pageNumber > 1) { 
-                currentY = margin;
-            }
+          if (data.pageNumber > 1) currentY = margin;
         },
       });
 
-      currentY = (doc as any).lastAutoTable.finalY + 15;
+      currentY = (doc as any).lastAutoTable.finalY + 14;
+      addNewPageIfNeeded(135);
 
-      // --- TOTALS & FOOTER ---
-      const amountTotal = Math.trunc(sale.totalAmount);
-      const paiseTotal = Math.round((sale.totalAmount - amountTotal) * 100);
-      let amountInWordsText = `Amount: Rupee ${numberToWords(amountTotal)}`;
-      if (paiseTotal > 0) {
-        amountInWordsText += ` and ${numberToWords(paiseTotal)} Paise`;
+      // --- TOTALS & BANK/WORDS ---
+      const summaryStartY = currentY;
+      const leftSummaryW = contentWidth * 0.56;
+      const rightSummaryW = contentWidth - leftSummaryW - 14;
+      const rightSummaryX = margin + leftSummaryW + 14;
+
+      let leftY = summaryStartY;
+      if (cfg.showAmountInWords) {
+        const wordsLines = doc.splitTextToSize(formatAmountInWords(sale.totalAmount), leftSummaryW - 14);
+        const wordsBoxH = Math.max(30, wordsLines.length * 10 + 18);
+        doc.setFillColor(249, 250, 251);
+        doc.setDrawColor(209, 213, 219);
+        doc.roundedRect(margin, leftY, leftSummaryW, wordsBoxH, 4, 4, 'FD');
+        doc.setFontSize(6.5);
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(107, 114, 128);
+        doc.text("AMOUNT IN WORDS", margin + 8, leftY + 10);
+        doc.setFontSize(8.5);
+        doc.setTextColor(17, 24, 39);
+        doc.text(wordsLines, margin + 8, leftY + 21);
+        leftY += wordsBoxH + 8;
       }
-      amountInWordsText += " only";
 
-      const leftColBody = [
-          { content: amountInWordsText, styles: { fontStyle: 'bold', fontSize: 8 } },
-          { content: 'Bank Details:', styles: { fontStyle: 'bold', fontSize: 8 } },
-          { content: 'Ac No: 10190002978498', styles: { fontSize: 8 } },
-          { content: 'IFS Code: BDBL0001320', styles: { fontSize: 8 } },
-          { content: 'Holder Name: ROHAN VARIETY STORE', styles: { fontSize: 8 } },
-      ];
+      const bankLines: string[] = [];
+      if (cfg.showBankDetails) {
+        if (cfg.bankName?.trim()) bankLines.push(`Bank: ${cfg.bankName}`);
+        if (cfg.bankAccountHolder?.trim()) bankLines.push(`A/C Name: ${cfg.bankAccountHolder}`);
+        if (cfg.bankAccountNumber?.trim()) bankLines.push(`A/C No: ${cfg.bankAccountNumber}`);
+        if (cfg.bankIfscCode?.trim()) bankLines.push(`IFSC: ${cfg.bankIfscCode}`);
+      }
+      if (cfg.showUpiOnBill && cfg.upiId?.trim()) {
+        bankLines.push(`UPI ID: ${cfg.upiId}`);
+      }
 
-      const itemsSubtotal = sale.items.reduce((sum, item) => sum + item.total, 0);
-      
-      const rightColBody: any[] = [
-          ['Subtotal:', `Rs. ${itemsSubtotal.toFixed(2)}`],
-      ];
-      if (sale.discountAmount && sale.discountAmount > 0) rightColBody.push(['Trade Discount:', `- Rs. ${sale.discountAmount.toFixed(2)}`]);
-      if (sale.packagingCharges && sale.packagingCharges > 0) rightColBody.push(['Packaging Chrgs:', `Rs. ${sale.packagingCharges.toFixed(2)}`]);
-      if (sale.transportCharges && sale.transportCharges > 0) rightColBody.push(['Transport Chrgs:', `Rs. ${sale.transportCharges.toFixed(2)}`]);
-      
-      rightColBody.push([{content: 'GRAND TOTAL:', styles: { fontStyle: 'bold', fontSize: 9 } }, {content: `Rs. ${sale.totalAmount.toFixed(2)}`, styles: { fontStyle: 'bold', fontSize: 9 } }]);
+      if (bankLines.length > 0) {
+        const bankBoxH = bankLines.length * 10.5 + 20;
+        doc.setFillColor(255, 255, 255);
+        doc.setDrawColor(209, 213, 219);
+        doc.roundedRect(margin, leftY, leftSummaryW, bankBoxH, 4, 4, 'FD');
+        doc.setFontSize(7.5);
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(accentRgb[0], accentRgb[1], accentRgb[2]);
+        doc.text("BANK / PAYMENT DETAILS", margin + 8, leftY + 12);
+        doc.setFont('helvetica', 'normal');
+        doc.setTextColor(55, 65, 81);
+        doc.setFontSize(8);
+        let bLineY = leftY + 23;
+        bankLines.forEach((line) => {
+          doc.text(line, margin + 8, bLineY, { maxWidth: leftSummaryW - 16 });
+          bLineY += 10.5;
+        });
+        leftY += bankBoxH + 8;
+      }
 
-      if (docType === 'Invoice') {
-        rightColBody.push(['Amount Paid:', `Rs. ${sale.totalPaidAmount.toFixed(2)}`]);
-        rightColBody.push([
-            { content: 'Amount Due:', styles: { fontStyle: 'bold', textColor: sale.totalAmountDue > EPSILON ? [255, 0, 0] : [0, 128, 0] } },
-            { content: `Rs. ${sale.totalAmountDue.toFixed(2)}`, styles: { fontStyle: 'bold', textColor: sale.totalAmountDue > EPSILON ? [255, 0, 0] : [0, 128, 0] } }
+      // Right Totals Table
+      const totalsBody: any[] = [['Items Subtotal:', `Rs. ${itemsSubtotal.toFixed(2)}`]];
+      if (sale.discountAmount && sale.discountAmount > 0) {
+        totalsBody.push(['Discount:', `- Rs. ${sale.discountAmount.toFixed(2)}`]);
+      }
+      if (sale.packagingCharges && sale.packagingCharges > 0) {
+        totalsBody.push(['Packaging Charges:', `+ Rs. ${sale.packagingCharges.toFixed(2)}`]);
+      }
+      if (sale.transportCharges && sale.transportCharges > 0) {
+        totalsBody.push(['Transport Charges:', `+ Rs. ${sale.transportCharges.toFixed(2)}`]);
+      }
+      totalsBody.push([
+        { content: 'GRAND TOTAL:', styles: { fontStyle: 'bold', fontSize: 10, fillColor: accentRgb, textColor: [255, 255, 255] } },
+        { content: `Rs. ${sale.totalAmount.toFixed(2)}`, styles: { fontStyle: 'bold', fontSize: 10, fillColor: accentRgb, textColor: [255, 255, 255], halign: 'right' } },
+      ]);
+      if (cfg.showPaymentDetails && docType === 'Invoice') {
+        totalsBody.push([
+          { content: 'Amount Paid:', styles: { fontStyle: 'bold', textColor: [21, 128, 61] } },
+          { content: `Rs. ${sale.totalPaidAmount.toFixed(2)}`, styles: { fontStyle: 'bold', textColor: [21, 128, 61], halign: 'right' } },
+        ]);
+        const dueColor: [number, number, number] = sale.totalAmountDue > EPSILON ? [185, 28, 28] : [21, 128, 61];
+        totalsBody.push([
+          { content: 'Balance Due:', styles: { fontStyle: 'bold', textColor: dueColor, fontSize: 9 } },
+          { content: `Rs. ${sale.totalAmountDue.toFixed(2)}`, styles: { fontStyle: 'bold', textColor: dueColor, fontSize: 9, halign: 'right' } },
         ]);
       }
-      
-      const maxRows = Math.max(leftColBody.length, rightColBody.length);
-      const finalTableBody = [];
-      for (let i = 0; i < maxRows; i++) {
-          const leftCell = leftColBody[i];
-          const rightCellRaw = rightColBody[i] || ['', ''];
-          
-          finalTableBody.push([
-              leftCell,
-              Array.isArray(rightCellRaw) ? rightCellRaw[0] : '',
-              Array.isArray(rightCellRaw) ? rightCellRaw[1] : ''
-          ]);
-      }
-      
+
       autoTable(doc, {
-        startY: currentY,
-        body: finalTableBody,
-        theme: 'plain',
-        styles: { fontSize: 8 },
-        columnStyles: {
-            0: { cellWidth: contentWidth * 0.65 },
-            1: { cellWidth: contentWidth * 0.175, fontStyle: 'bold', halign: 'right' },
-            2: { cellWidth: contentWidth * 0.175, halign: 'right' },
+        startY: summaryStartY,
+        body: totalsBody,
+        theme: 'grid',
+        styles: {
+          fontSize: 8.5,
+          cellPadding: { top: 4, right: 7, bottom: 4, left: 7 },
+          lineColor: [209, 213, 219],
+          lineWidth: 0.4,
         },
-        margin: { left: margin },
+        columnStyles: {
+          0: { cellWidth: rightSummaryW * 0.54, halign: 'left', fontStyle: 'bold', textColor: [55, 65, 81] },
+          1: { cellWidth: rightSummaryW * 0.46, halign: 'right', textColor: [17, 24, 39] },
+        },
+        margin: { left: rightSummaryX, right: margin },
+        tableLineColor: accentRgb,
+        tableLineWidth: 0.8,
       });
 
-      currentY = (doc as any).lastAutoTable.finalY + 8;
-      
+      const rightY = (doc as any).lastAutoTable.finalY + 8;
+      currentY = Math.max(leftY, rightY) + 6;
+
+      // Notes
+      if (cfg.showNotes && sale.notes?.trim()) {
+        const noteLines = doc.splitTextToSize(`Notes: ${sale.notes}`, contentWidth - 16);
+        addNewPageIfNeeded(noteLines.length * 10 + 16);
+        doc.setFillColor(249, 250, 251);
+        doc.setDrawColor(accentRgb[0], accentRgb[1], accentRgb[2]);
+        doc.rect(margin, currentY, 3, noteLines.length * 10 + 8, 'F');
+        doc.setFontSize(8);
+        doc.setFont('helvetica', 'normal');
+        doc.setTextColor(55, 65, 81);
+        doc.text(noteLines, margin + 8, currentY + 10);
+        currentY += noteLines.length * 10 + 14;
+      }
+
       // ---- Terms & Signature ----
-      const terms = ["- Goods once sold will not be taken back or exchanged.", "- All disputes subject to local jurisdiction only."];
-      const estTermsHeight = (terms.length * 8) + 8;
-      const estSigHeight = 35;
-      const finalBlockHeight = estTermsHeight + estSigHeight + 15;
+      const terms = cfg.showTerms ? cfg.termsAndConditions : [];
+      const estTermsHeight = terms.length > 0 ? (terms.length * 9) + 14 : 0;
+      const finalBlockHeight = Math.max(estTermsHeight, cfg.showSignatory ? 45 : 0) + 14;
       addNewPageIfNeeded(finalBlockHeight);
 
-      doc.setFontSize(7);
-      doc.setFont('helvetica', 'bold');
-      doc.text("Terms & Conditions:", margin, currentY);
-      currentY += 8;
-      doc.setFont('helvetica', 'normal');
-      terms.forEach(term => {
-        doc.text(term, margin, currentY);
-        currentY += 8;
-      });
-      currentY += 6;
+      doc.setDrawColor(209, 213, 219);
+      doc.setLineWidth(0.6);
+      doc.line(margin, currentY, pageWidth - margin, currentY);
+      currentY += 12;
 
-      const finalSigLineY = currentY + 12;
-      const sigBlockX = contentWidth * 0.6 + margin;
-      doc.setDrawColor(100, 100, 100);
-      doc.line(sigBlockX, finalSigLineY, pageWidth - margin, finalSigLineY);
-      let sigTextY = finalSigLineY + 9;
-      doc.setFontSize(8);
-      doc.text("For " + shopName.toUpperCase(), sigBlockX + ((pageWidth - margin - sigBlockX) / 2), sigTextY, { align: 'center' });
-      sigTextY += 9;
-      doc.text("Authorized Signatory", sigBlockX + ((pageWidth - margin - sigBlockX) / 2), sigTextY, { align: 'center' });
+      const footerStartY = currentY;
+      if (terms.length > 0) {
+        doc.setFontSize(7.5);
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(17, 24, 39);
+        doc.text("Terms & Conditions:", margin, currentY);
+        currentY += 10;
+        doc.setFont('helvetica', 'normal');
+        doc.setTextColor(75, 85, 99);
+        terms.forEach((term, idx) => {
+          doc.text(`${idx + 1}. ${term}`, margin, currentY, { maxWidth: contentWidth * 0.58 });
+          currentY += 9.5;
+        });
+      }
+
+      if (cfg.showSignatory) {
+        const finalSigLineY = footerStartY + 30;
+        const sigBlockX = contentWidth * 0.65 + margin;
+        doc.setDrawColor(75, 85, 99);
+        doc.setLineWidth(0.7);
+        doc.line(sigBlockX, finalSigLineY, pageWidth - margin, finalSigLineY);
+        doc.setFontSize(8);
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(17, 24, 39);
+        doc.text("For " + shopName.toUpperCase(), sigBlockX + ((pageWidth - margin - sigBlockX) / 2), finalSigLineY + 11, { align: 'center' });
+        doc.setFont('helvetica', 'normal');
+        doc.setTextColor(107, 114, 128);
+        doc.setFontSize(7.5);
+        doc.text("Authorized Signatory", sigBlockX + ((pageWidth - margin - sigBlockX) / 2), finalSigLineY + 21, { align: 'center' });
+      }
 
       // ---- Page Footer ----
       const pageCount = (doc as any).internal.getNumberOfPages();
       for (let i = 1; i <= pageCount; i++) {
         doc.setPage(i);
-        doc.setFontSize(7);
-        doc.text(`Page ${i} of ${pageCount}`, pageWidth / 2, pageHeight - (margin / 2) - 5, { align: 'center' });
+        doc.setFontSize(7.5);
+        doc.setTextColor(107, 114, 128);
+        doc.text(`Page ${i} of ${pageCount}`, pageWidth / 2, pageHeight - 12, { align: 'center' });
         if (i === pageCount) {
-          doc.text(`Tally by: ${sale.recordedByName || sale.recordedByEmail || "N/A"}`, margin, pageHeight - (margin / 2) - 5);
+          if (cfg.showRecordedBy) {
+            doc.text(`Billed by: ${sale.recordedByName || sale.recordedByEmail || "N/A"}`, margin, pageHeight - 12);
+          }
+          if (cfg.footerNote?.trim()) {
+            doc.text(cfg.footerNote, pageWidth - margin, pageHeight - 12, { align: 'right' });
+          }
         }
       }
 
@@ -479,13 +667,13 @@ export default function SaleDetailPage() {
         setIsProcessingA4Pdf(false);
         return dataUri;
       } else {
-        doc.save(`${docType}-${sale.id}.pdf`);
+        doc.save(`${docType}-${billNo}.pdf`);
         setIsProcessingA4Pdf(false);
       }
     } catch (error) {
-        console.error("Error generating A4 PDF:", error);
-        toast({ title: "Error Generating PDF", description: "Could not generate A4 invoice.", variant: "destructive" });
-        setIsProcessingA4Pdf(false);
+      console.error("Error generating A4 PDF:", error);
+      toast({ title: "Error Generating PDF", description: "Could not generate A4 invoice.", variant: "destructive" });
+      setIsProcessingA4Pdf(false);
     }
   };
 
@@ -493,186 +681,194 @@ export default function SaleDetailPage() {
     if (!sale) return;
     if (outputType === 'datauristring') setIsProcessingThermalPdf(true);
 
-    const shopName = options?.shopDetails?.shopName && options.shopDetails.shopName.trim() !== "" ? options.shopDetails.shopName : APP_NAME;
-    const shopAddress = options?.shopDetails?.shopAddress;
-    const shopContact = options?.shopDetails?.shopContact;
+    const cfg = invoiceSettings;
+    const shopName = cfg.shopName || options?.shopDetails?.shopName || APP_NAME;
+    const shopAddress = cfg.shopAddress || options?.shopDetails?.shopAddress;
+    const shopContact = cfg.shopContact || options?.shopDetails?.shopContact;
+    const billNo = formatBillNumber(sale.id, cfg.invoicePrefix);
+    const docType = options?.documentType || documentType || 'Invoice';
 
     try {
       const thermalWidthMm = 80;
       const thermalWidthPt = thermalWidthMm * (72 / 25.4);
-      const initialPageHeightPt = 800; 
+      const initialPageHeightPt = 800;
 
       const doc = new jsPDF({
         unit: 'pt',
         format: [thermalWidthPt, initialPageHeightPt],
       }) as jsPDFWithAutoTable;
-      
+
       const marginPt = 8;
       const contentWidthPt = thermalWidthPt - 2 * marginPt;
-      let currentY = marginPt + 5; 
+      let currentY = marginPt + 6;
 
-      doc.setFontSize(10);
+      doc.setFontSize(11);
       doc.setFont('helvetica', 'bold');
-      doc.text(shopName, thermalWidthPt / 2, currentY, { align: 'center', maxWidth: contentWidthPt });
-      currentY += doc.getTextDimensions(shopName, {fontSize: 10, maxWidth: contentWidthPt}).h + 2;
+      doc.text(shopName.toUpperCase(), thermalWidthPt / 2, currentY, { align: 'center', maxWidth: contentWidthPt });
+      currentY += doc.getTextDimensions(shopName.toUpperCase(), { fontSize: 11, maxWidth: contentWidthPt }).h + 2;
+
+      const headerNote = cfg.thermalHeaderNote?.trim() || cfg.shopTagline?.trim();
+      if (headerNote) {
+        doc.setFontSize(7.5);
+        doc.setFont('helvetica', 'bold');
+        const noteLines = doc.splitTextToSize(headerNote, contentWidthPt);
+        doc.text(noteLines, thermalWidthPt / 2, currentY, { align: 'center' });
+        currentY += (noteLines.length * 8.5) + 1;
+      }
 
       if (shopAddress && shopAddress.trim() !== "") {
         doc.setFontSize(7);
         doc.setFont('helvetica', 'normal');
         const addressLines = doc.splitTextToSize(shopAddress, contentWidthPt);
         doc.text(addressLines, thermalWidthPt / 2, currentY, { align: 'center' });
-        currentY += (addressLines.length * (doc.getTextDimensions('X', {fontSize: 7}).h)) + 2; 
+        currentY += (addressLines.length * 8) + 2;
       }
 
       if (shopContact && shopContact.trim() !== "") {
+        doc.setFontSize(7.5);
+        doc.setFont('helvetica', 'bold');
+        doc.text(`Ph: ${shopContact}`, thermalWidthPt / 2, currentY, { align: 'center', maxWidth: contentWidthPt });
+        currentY += 9;
+      }
+
+      if (cfg.gstNumber && cfg.gstNumber.trim() !== "") {
         doc.setFontSize(7);
         doc.setFont('helvetica', 'normal');
-        doc.text(shopContact, thermalWidthPt / 2, currentY, { align: 'center', maxWidth: contentWidthPt });
-        currentY += doc.getTextDimensions(shopContact, {fontSize: 7, maxWidth: contentWidthPt}).h + 4;
+        doc.text(`GSTIN: ${cfg.gstNumber}`, thermalWidthPt / 2, currentY, { align: 'center' });
+        currentY += 9;
       }
+
+      const dashedLine = '-'.repeat(Math.floor(contentWidthPt / (doc.getStringUnitWidth('-') * 8 * 0.9)));
+      doc.setFontSize(8);
+      doc.setFont('helvetica', 'normal');
+      doc.text(dashedLine, thermalWidthPt / 2, currentY, { align: 'center' });
+      currentY += 9;
+
+      doc.setFont('helvetica', 'bold');
+      const bannerText = cfg.showBillType
+        ? `${docType.toUpperCase()} - ${sale.saleType === 'retail' ? 'RETAIL' : 'WHOLESALE'}`
+        : docType.toUpperCase();
+      doc.text(bannerText, thermalWidthPt / 2, currentY, { align: 'center' });
+      currentY += 9;
+      doc.setFont('helvetica', 'normal');
+      doc.text(dashedLine, thermalWidthPt / 2, currentY, { align: 'center' });
+      currentY += 10;
+
+      doc.setFontSize(7.5);
+      doc.text(`Bill: ${billNo}`, marginPt, currentY);
+      const saleDateObj = sale.createdAt ? new Date(sale.createdAt) : new Date(sale.saleDate);
+      doc.text(format(saleDateObj, "dd/MM/yy hh:mm a"), thermalWidthPt - marginPt, currentY, { align: 'right' });
+      currentY += 10;
+
+      if (sale.customerName?.trim()) {
+        doc.text(`Cust: ${sale.customerName}`, marginPt, currentY, { maxWidth: contentWidthPt });
+        currentY += doc.getTextDimensions(`Cust: ${sale.customerName}`, { fontSize: 7.5, maxWidth: contentWidthPt }).h + 2;
+      }
+      if (sale.customerPhone?.trim()) {
+        doc.text(`Phone: ${sale.customerPhone}`, marginPt, currentY);
+        currentY += 9;
+      }
+      if (cfg.showRecordedBy && (sale.recordedByName || sale.recordedByEmail)) {
+        doc.text(`By: ${sale.recordedByName || sale.recordedByEmail}`, marginPt, currentY, { maxWidth: contentWidthPt });
+        currentY += 9;
+      }
+
+      doc.text(dashedLine, thermalWidthPt / 2, currentY, { align: 'center' });
+      currentY += 7;
+
+      const tableRows: (string | number)[][] = sale.items.map((item, index) => [
+        cfg.showItemSerialNo ? `${index + 1}. ${item.productNameSnapshot}` : item.productNameSnapshot,
+        Number.isInteger(item.quantitySold) ? item.quantitySold : item.quantitySold.toFixed(2),
+        item.pricePerUnitSold.toFixed(2),
+        item.total.toFixed(2),
+      ]);
+
+      autoTable(doc, {
+        head: [['Item', 'Qty', 'Rate', 'Amt']],
+        body: tableRows,
+        startY: currentY,
+        theme: 'plain',
+        styles: { fontSize: 7, cellPadding: { top: 1.5, right: 1, bottom: 1.5, left: 1 }, overflow: 'linebreak' },
+        headStyles: { fontSize: 7.5, fontStyle: 'bold', fillColor: [255, 255, 255], textColor: [0, 0, 0], lineWidth: 0.4, lineColor: [0, 0, 0] },
+        columnStyles: {
+          0: { cellWidth: contentWidthPt * 0.44, fontStyle: 'bold' },
+          1: { cellWidth: contentWidthPt * 0.14, halign: 'right' },
+          2: { cellWidth: contentWidthPt * 0.20, halign: 'right' },
+          3: { cellWidth: contentWidthPt * 0.22, halign: 'right', fontStyle: 'bold' },
+        },
+        margin: { left: marginPt, right: marginPt },
+        tableWidth: 'auto',
+      });
+      currentY = (doc as any).lastAutoTable.finalY + 6;
 
       doc.setFontSize(8);
       doc.setFont('helvetica', 'normal');
-      doc.text(`ID: ${sale.id.substring(0,10)}...`, marginPt, currentY);
+      doc.text(dashedLine, thermalWidthPt / 2, currentY, { align: 'center' });
       currentY += 10;
-
-      const saleDate = new Date(sale.saleDate);
-      const timePartDate = sale.createdAt && (new Date(sale.createdAt).toDateString() === saleDate.toDateString())
-                         ? new Date(sale.createdAt)
-                         : saleDate;
-      doc.text(`Date: ${saleDate.toLocaleDateString()} ${timePartDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`, marginPt, currentY);
-      currentY += 10;
-      doc.text(`Type: ${sale.saleType === 'retail' ? 'Retail Bill' : 'Wholesale Bill'}`, marginPt, currentY);
-      currentY += 10;
-
-      if (sale.customerName) {
-        doc.text(`Cust: ${sale.customerName}`, marginPt, currentY, {maxWidth: contentWidthPt - marginPt }); 
-        currentY += doc.getTextDimensions(sale.customerName, {fontSize: 8, maxWidth: contentWidthPt - marginPt}).h + 2;
-      }
-
-      const recordedByText = sale.recordedByName || sale.recordedByEmail;
-      if (recordedByText) {
-        doc.text(`By: ${recordedByText}`, marginPt, currentY, {maxWidth: contentWidthPt});
-        currentY += doc.getTextDimensions(`By: ${recordedByText}`, {fontSize: 8, maxWidth: contentWidthPt}).h + 2;
-      }
-      currentY += 3; 
-
-      doc.text('-'.repeat(Math.floor(contentWidthPt / (doc.getStringUnitWidth('-') * 8 * 0.9))), thermalWidthPt / 2, currentY, { align: 'center' });
-      currentY += 10;
-
-      const tableRows: (string | number)[][] = [];
-      sale.items.forEach((item, index) => {
-        tableRows.push([
-          index + 1,
-          `${item.productNameSnapshot}`, 
-          item.quantitySold,
-          item.pricePerUnitSold.toFixed(2),
-          item.total.toFixed(2)
-        ]);
-      });
-
-      autoTable(doc, {
-        head: [['#', 'Item', 'Qty', 'Rate', 'Total']],
-        body: tableRows,
-        startY: currentY,
-        theme: 'plain', 
-        styles: {
-          fontSize: 7,
-          cellPadding: {top: 1, right: 1, bottom: 1, left: 1}, 
-          overflow: 'linebreak', 
-        },
-        headStyles: {
-          fontSize: 7.5, 
-          fontStyle: 'bold',
-          fillColor: [255,255,255], 
-          textColor: [0,0,0], 
-          lineWidth: 0.1,
-          lineColor: [180,180,180],
-        },
-        columnStyles: {
-          0: { cellWidth: contentWidthPt * 0.08, halign: 'center' },
-          1: { cellWidth: contentWidthPt * 0.40, fontStyle: 'normal' }, 
-          2: { cellWidth: contentWidthPt * 0.12, halign: 'right' }, 
-          3: { cellWidth: contentWidthPt * 0.20, halign: 'right' }, 
-          4: { cellWidth: contentWidthPt * 0.20, halign: 'right' }, 
-        },
-        margin: { left: marginPt, right: marginPt },
-        tableWidth: 'auto', 
-      });
-      currentY = (doc as any).lastAutoTable.finalY + 5; 
-
-      doc.text('-'.repeat(Math.floor(contentWidthPt / (doc.getStringUnitWidth('-') * 8 * 0.9))), thermalWidthPt / 2, currentY, { align: 'center' });
-      currentY += 10;
-
-      doc.setFontSize(9);
-      doc.setFont('helvetica', 'normal');
 
       const itemsSubtotal = sale.items.reduce((sum, item) => sum + item.total, 0);
       doc.text('Subtotal:', marginPt, currentY);
       doc.text(`Rs. ${itemsSubtotal.toFixed(2)}`, thermalWidthPt - marginPt, currentY, { align: 'right' });
-      currentY += 11;
+      currentY += 10;
 
       if (sale.discountAmount && sale.discountAmount > 0) {
         doc.text('Discount:', marginPt, currentY);
-        doc.text(`- Rs. ${sale.discountAmount.toFixed(2)}`, thermalWidthPt - marginPt, currentY, { align: 'right' });
-        currentY += 11;
+        doc.text(`-Rs. ${sale.discountAmount.toFixed(2)}`, thermalWidthPt - marginPt, currentY, { align: 'right' });
+        currentY += 10;
       }
       if (sale.packagingCharges && sale.packagingCharges > 0) {
         doc.text('Packaging:', marginPt, currentY);
         doc.text(`Rs. ${sale.packagingCharges.toFixed(2)}`, thermalWidthPt - marginPt, currentY, { align: 'right' });
-        currentY += 11;
+        currentY += 10;
       }
       if (sale.transportCharges && sale.transportCharges > 0) {
         doc.text('Transport:', marginPt, currentY);
         doc.text(`Rs. ${sale.transportCharges.toFixed(2)}`, thermalWidthPt - marginPt, currentY, { align: 'right' });
+        currentY += 10;
+      }
+
+      doc.setFontSize(10);
+      doc.setFont('helvetica', 'bold');
+      doc.text('TOTAL:', marginPt, currentY + 2);
+      doc.text(`Rs. ${sale.totalAmount.toFixed(2)}`, thermalWidthPt - marginPt, currentY + 2, { align: 'right' });
+      currentY += 14;
+
+      if (cfg.showPaymentDetails && docType === 'Invoice') {
+        doc.setFontSize(8);
+        doc.setFont('helvetica', 'normal');
+        doc.text(`Paid (${displayPaymentMethod}):`, marginPt, currentY);
+        doc.text(`Rs. ${sale.totalPaidAmount.toFixed(2)}`, thermalWidthPt - marginPt, currentY, { align: 'right' });
+        currentY += 10;
+
+        doc.setFont('helvetica', 'bold');
+        doc.text('Due Balance:', marginPt, currentY);
+        doc.text(`Rs. ${sale.totalAmountDue.toFixed(2)}`, thermalWidthPt - marginPt, currentY, { align: 'right' });
         currentY += 11;
       }
 
-
-      doc.setFont('helvetica', 'bold');
-      doc.text('Total Bill:', marginPt, currentY);
-      doc.text(`Rs. ${sale.totalAmount.toFixed(2)}`, thermalWidthPt - marginPt, currentY, { align: 'right' });
-      currentY += 11;
-      doc.setFont('helvetica', 'normal');
-
-      doc.text('Paid:', marginPt, currentY);
-      doc.text(`Rs. ${sale.totalPaidAmount.toFixed(2)}`, thermalWidthPt - marginPt, currentY, { align: 'right' });
-      currentY += 11;
-
-      doc.setFont('helvetica', 'bold');
-      doc.text('Due:', marginPt, currentY);
-      doc.text(`Rs. ${sale.totalAmountDue.toFixed(2)}`, thermalWidthPt - marginPt, currentY, { align: 'right' });
-      currentY += 12; 
-      doc.setFont('helvetica', 'normal');
-
-      doc.setFontSize(8);
-      doc.text('Payment:', marginPt, currentY);
-      doc.text(displayPaymentMethod, thermalWidthPt - marginPt, currentY, { align: 'right' });
-      currentY += 10;
-
-      if (sale.notes && sale.notes.trim() !== "") {
-        currentY += 3;
-        doc.setFont('helvetica', 'bold');
-        doc.text("Notes:", marginPt, currentY);
-        currentY += 8;
+      if (cfg.showNotes && sale.notes && sale.notes.trim() !== "") {
+        doc.setFontSize(7.5);
         doc.setFont('helvetica', 'normal');
-        const splitNotes = doc.splitTextToSize(sale.notes, contentWidthPt);
+        const splitNotes = doc.splitTextToSize(`Note: ${sale.notes}`, contentWidthPt);
         doc.text(splitNotes, marginPt, currentY);
-        currentY += (splitNotes.length * 8) + 3; 
+        currentY += (splitNotes.length * 8.5) + 4;
       }
 
-      currentY += 8; 
       doc.setFontSize(8);
-      doc.text("Thank you for your business!", thermalWidthPt / 2, currentY, { align: 'center', maxWidth: contentWidthPt });
+      doc.setFont('helvetica', 'normal');
+      doc.text(dashedLine, thermalWidthPt / 2, currentY, { align: 'center' });
+      currentY += 10;
+      doc.setFont('helvetica', 'bold');
+      doc.text(cfg.footerNote || "Thank you for your business!", thermalWidthPt / 2, currentY, { align: 'center', maxWidth: contentWidthPt });
       currentY += 12;
-      doc.text("***", thermalWidthPt / 2, currentY, { align: 'center' }); 
+      doc.text("* * *", thermalWidthPt / 2, currentY, { align: 'center' });
 
       if (outputType === 'datauristring') {
         const dataUri = doc.output('datauristring');
         setIsProcessingThermalPdf(false);
         return dataUri;
       } else {
-        doc.save(`receipt-${sale.id}.pdf`);
+        doc.save(`thermal-80mm-${billNo}.pdf`);
         setIsProcessingThermalPdf(false);
       }
     } catch (error) {
@@ -872,11 +1068,7 @@ export default function SaleDetailPage() {
 
 
   const handlePreviewA4Bill = () => {
-    const dataUri = generateInvoicePDF('datauristring', { shopDetails: currentShopDetails, documentType });
-    if (dataUri) {
-      setA4PreviewPdfUrl(dataUri);
-      setIsA4PreviewModalOpen(true);
-    }
+    setIsA4PreviewModalOpen(true);
   };
 
   const handleDownloadA4Pdf = () => {
@@ -884,15 +1076,11 @@ export default function SaleDetailPage() {
   };
 
   const handlePreviewThermalReceipt = () => {
-    const dataUri = generateThermalReceiptPDF('datauristring', { shopDetails: currentShopDetails });
-    if (dataUri) {
-      setThermalPreviewPdfUrl(dataUri);
-      setIsThermalPreviewModalOpen(true);
-    }
+    setIsThermalPreviewModalOpen(true);
   };
 
   const handleDownloadThermalReceipt = () => {
-    generateThermalReceiptPDF('save', { shopDetails: currentShopDetails });
+    generateThermalReceiptPDF('save', { shopDetails: currentShopDetails, documentType });
   };
 
   const handleGenerateA4ThermalLayout = () => {
@@ -1040,15 +1228,29 @@ export default function SaleDetailPage() {
           </Button>
           {session?.role === 'owner' && (
             <Button asChild variant="secondary" className="flex-grow sm:flex-grow-0">
-                <Link href={`/sales/${sale.id}/edit`}>
-                    <Edit className="mr-2 h-4 w-4" /> Edit Sale
-                </Link>
+              <Link href={`/sales/${sale.id}/edit`}>
+                <Edit className="mr-2 h-4 w-4" /> Edit Sale
+              </Link>
             </Button>
           )}
-           <div className="flex items-center gap-2">
+        </div>
+      </div>
+
+      {/* ================= DIRECT PRINT & DOWNLOAD PANEL (2 Print Types) ================= */}
+      <Card className="border-primary/25 shadow-sm">
+        <CardHeader className="p-4 pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <CardTitle className="text-base flex items-center gap-2">
+              <Printer className="h-4 w-4 text-primary" /> Print or Download Bill
+            </CardTitle>
+            <CardDescription className="text-xs mt-0.5">
+              Tap <strong>Direct Print</strong> to open the print preview instantly on Windows, Android, or iOS.
+            </CardDescription>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
             <Select value={documentType} onValueChange={(value: DocumentType) => setDocumentType(value)}>
-              <SelectTrigger className="w-[150px]" aria-label="Select Document Type">
-                <FileText className="h-4 w-4 text-muted-foreground" />
+              <SelectTrigger className="w-[140px] h-9" aria-label="Select Document Type">
+                <FileText className="h-4 w-4 text-muted-foreground mr-1" />
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -1057,33 +1259,142 @@ export default function SaleDetailPage() {
                 <SelectItem value="Quotation">Quotation</SelectItem>
               </SelectContent>
             </Select>
-            <Button onClick={handlePreviewA4Bill} disabled={isProcessingA4Pdf || isProcessingThermalPdf || isUpdatingStatus} variant="outline" size="sm">
-              {(isProcessingA4Pdf && a4PreviewPdfUrl === null) ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Eye className="mr-2 h-4 w-4" />}
-              Preview
-            </Button>
-            <Button onClick={handleDownloadA4Pdf} disabled={isProcessingA4Pdf || isProcessingThermalPdf || isUpdatingStatus} size="sm">
-              {(isProcessingA4Pdf && a4PreviewPdfUrl !== null) ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Printer className="mr-2 h-4 w-4" />}
-              Download
-            </Button>
+            {session?.role === 'owner' && (
+              <Button variant="ghost" size="sm" asChild className="h-9 text-xs gap-1.5">
+                <Link href="/admin/settings?tab=billing">
+                  <Settings2 className="h-3.5 w-3.5" /> Customize Layout
+                </Link>
+              </Button>
+            )}
           </div>
-        </div>
-      </div>
-      
-      <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-          <Button onClick={handleGenerateA4ThermalLayout} disabled={isProcessingA4Thermal || isProcessingA4Pdf || isProcessingThermalPdf || isUpdatingStatus} className="flex-grow sm:flex-grow-0">
-            {isProcessingA4Thermal ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Printer className="mr-2 h-4 w-4" />}
-            Print A4 Thermal
-          </Button>
-          <Button onClick={handleDownloadThermalReceipt} disabled={isProcessingThermalPdf || isProcessingA4Pdf || isUpdatingStatus} className="flex-grow sm:flex-grow-0">
-            {(isProcessingThermalPdf && thermalPreviewPdfUrl !== null) ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Printer className="mr-2 h-4 w-4" />}
-            Download Thermal
-          </Button>
-          {pageUrlForQr && (
-            <div className="p-1 bg-white rounded-sm shadow">
-              <QRCodeSVG value={pageUrlForQr} size={40} level="M" />
+        </CardHeader>
+        <CardContent className="p-4 pt-0">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {/* Option 1: Thermal 80mm Receipt */}
+            <div
+              className={cn(
+                "rounded-xl border p-3.5 flex flex-col gap-3 transition-colors",
+                invoiceSettings.defaultPrintMode === 'thermal80'
+                  ? "border-primary bg-primary/5"
+                  : "border-border bg-card"
+              )}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <div className="p-2 rounded-lg bg-background border">
+                    <Receipt className="h-4 w-4 text-primary" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-semibold leading-tight flex items-center gap-2">
+                      Thermal 80mm Receipt
+                      {invoiceSettings.defaultPrintMode === 'thermal80' && (
+                        <Badge variant="default" className="text-[10px] px-1.5 py-0 h-4">Default</Badge>
+                      )}
+                    </p>
+                    <p className="text-xs text-muted-foreground mt-0.5">Fast roll receipt printer format</p>
+                  </div>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  onClick={() => handleDirectPrint('thermal80')}
+                  disabled={isUpdatingStatus}
+                  className="flex-1 gap-2 font-semibold"
+                >
+                  <Printer className="h-4 w-4" /> Print Thermal 80mm
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handlePreviewThermalReceipt}
+                  disabled={isProcessingThermalPdf || isProcessingA4Pdf || isUpdatingStatus}
+                  className="h-10 gap-1"
+                  title="Preview 80mm Thermal PDF"
+                >
+                  {isProcessingThermalPdf ? <Loader2 className="h-4 w-4 animate-spin" /> : <Eye className="h-4 w-4" />}
+                  <span className="hidden sm:inline">Preview</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleDownloadThermalReceipt}
+                  disabled={isProcessingThermalPdf || isProcessingA4Pdf || isUpdatingStatus}
+                  className="h-10 gap-1"
+                  title="Download 80mm Thermal PDF"
+                >
+                  <Download className="h-4 w-4" />
+                  <span className="hidden sm:inline">PDF</span>
+                </Button>
+              </div>
             </div>
-          )}
-        </div>
+
+            {/* Option 2: A4 Wholesale Bill */}
+            <div
+              className={cn(
+                "rounded-xl border p-3.5 flex flex-col gap-3 transition-colors",
+                invoiceSettings.defaultPrintMode === 'a4'
+                  ? "border-primary bg-primary/5"
+                  : "border-border bg-card"
+              )}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <div className="p-2 rounded-lg bg-background border">
+                    <FileText className="h-4 w-4 text-primary" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-semibold leading-tight flex items-center gap-2">
+                      A4 Wholesale Bill
+                      {invoiceSettings.defaultPrintMode === 'a4' && (
+                        <Badge variant="default" className="text-[10px] px-1.5 py-0 h-4">Default</Badge>
+                      )}
+                    </p>
+                    <p className="text-xs text-muted-foreground mt-0.5">Full invoice with bank, UPI &amp; signature</p>
+                  </div>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  variant={invoiceSettings.defaultPrintMode === 'a4' ? "default" : "secondary"}
+                  onClick={() => handleDirectPrint('a4')}
+                  disabled={isUpdatingStatus}
+                  className="flex-1 gap-2 font-semibold"
+                >
+                  <Printer className="h-4 w-4" /> Print A4 Bill
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handlePreviewA4Bill}
+                  disabled={isProcessingA4Pdf || isProcessingThermalPdf || isUpdatingStatus}
+                  className="h-10 gap-1"
+                  title="Preview A4 Wholesale PDF"
+                >
+                  {isProcessingA4Pdf ? <Loader2 className="h-4 w-4 animate-spin" /> : <Eye className="h-4 w-4" />}
+                  <span className="hidden sm:inline">Preview</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleDownloadA4Pdf}
+                  disabled={isProcessingA4Pdf || isProcessingThermalPdf || isUpdatingStatus}
+                  className="h-10 gap-1"
+                  title="Download A4 Wholesale PDF"
+                >
+                  <Download className="h-4 w-4" />
+                  <span className="hidden sm:inline">PDF</span>
+                </Button>
+              </div>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
 
 
       <Card>
@@ -1423,52 +1734,92 @@ export default function SaleDetailPage() {
 
 
       <Dialog open={isA4PreviewModalOpen} onOpenChange={setIsA4PreviewModalOpen}>
-        <DialogContent className="max-w-3xl h-[90vh] flex flex-col p-0">
-          <DialogHeader className="p-4 border-b">
-            <DialogTitle>{documentType} Preview (A4)</DialogTitle>
+        <DialogContent className="max-w-4xl h-[90vh] flex flex-col p-0">
+          <DialogHeader className="p-4 border-b flex flex-row items-center justify-between space-y-0 pr-12">
+            <DialogTitle>{documentType} Preview (A4 Wholesale)</DialogTitle>
+            <div className="flex items-center gap-2">
+              <Button size="sm" variant="outline" onClick={handleDownloadA4Pdf} className="gap-1.5">
+                <Download className="h-4 w-4" /> Download PDF
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => {
+                  setIsA4PreviewModalOpen(false);
+                  handleDirectPrint('a4');
+                }}
+                className="gap-1.5"
+              >
+                <Printer className="h-4 w-4" /> Print Now
+              </Button>
+            </div>
           </DialogHeader>
-          <div className="flex-1 p-0 m-0 overflow-hidden">
-            {a4PreviewPdfUrl ? (
-              <iframe
-                src={a4PreviewPdfUrl}
-                width="100%"
-                height="100%"
-                className="border-0"
-                title="A4 Invoice Preview"
+          <div className="flex-1 p-4 overflow-y-auto bg-muted/50">
+            <div className="max-w-[794px] mx-auto shadow-md bg-white rounded-md overflow-hidden">
+              <WholesaleA4BillTemplate
+                sale={sale}
+                settings={invoiceSettings}
+                documentType={documentType}
+                pageUrlForQr={pageUrlForQr}
               />
-            ) : (
-              <div className="flex items-center justify-center h-full">
-                <Loader2 className="h-8 w-8 animate-spin text-primary" />
-                <p className="ml-2">Loading preview...</p>
-              </div>
-            )}
+            </div>
           </div>
         </DialogContent>
       </Dialog>
 
       <Dialog open={isThermalPreviewModalOpen} onOpenChange={setIsThermalPreviewModalOpen}>
-        <DialogContent className="max-w-xs sm:max-w-sm md:max-w-md h-[80vh] flex flex-col p-0">
-          <DialogHeader className="p-4 border-b">
-            <DialogTitle>Thermal Receipt Preview</DialogTitle>
+        <DialogContent className="max-w-sm sm:max-w-md h-[85vh] flex flex-col p-0">
+          <DialogHeader className="p-4 border-b flex flex-row items-center justify-between space-y-0 pr-12">
+            <DialogTitle>Thermal 80mm Preview</DialogTitle>
+            <div className="flex items-center gap-2">
+              <Button size="sm" variant="outline" onClick={handleDownloadThermalReceipt} className="gap-1">
+                <Download className="h-3.5 w-3.5" /> PDF
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => {
+                  setIsThermalPreviewModalOpen(false);
+                  handleDirectPrint('thermal80');
+                }}
+                className="gap-1"
+              >
+                <Printer className="h-3.5 w-3.5" /> Print
+              </Button>
+            </div>
           </DialogHeader>
-          <div className="flex-1 p-0 m-0 overflow-hidden">
-            {thermalPreviewPdfUrl ? (
-              <iframe
-                src={thermalPreviewPdfUrl}
-                width="100%"
-                height="100%"
-                className="border-0"
-                title="Thermal Receipt Preview"
-              />
-            ) : (
-              <div className="flex items-center justify-center h-full">
-                <Loader2 className="h-8 w-8 animate-spin text-primary" />
-                <p className="ml-2">Loading preview...</p>
-              </div>
-            )}
+          <div className="flex-1 p-4 overflow-y-auto bg-muted/50 flex justify-center items-start">
+            <Thermal80mmReceiptTemplate
+              sale={sale}
+              settings={invoiceSettings}
+              documentType={documentType}
+              pageUrlForQr={pageUrlForQr}
+              isPreview
+            />
           </div>
         </DialogContent>
       </Dialog>
+
+      {/* Direct Print Portal (hidden on screen, sole visible element during native print dialog) */}
+      {isMounted &&
+        createPortal(
+          <div id="bill-print-root">
+            {activePrintMode === 'thermal80' ? (
+              <Thermal80mmReceiptTemplate
+                sale={sale}
+                settings={invoiceSettings}
+                documentType={documentType}
+                pageUrlForQr={pageUrlForQr}
+              />
+            ) : activePrintMode === 'a4' ? (
+              <WholesaleA4BillTemplate
+                sale={sale}
+                settings={invoiceSettings}
+                documentType={documentType}
+                pageUrlForQr={pageUrlForQr}
+              />
+            ) : null}
+          </div>,
+          document.body
+        )}
 
     </div>
   );

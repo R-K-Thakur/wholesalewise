@@ -88,3 +88,53 @@
     @apply bg-background text-foreground font-body;
   }
 }
+
+/* ==================== Cross-Platform Direct Bill Printing (Windows / Android / iOS) ==================== */
+#bill-print-root {
+  display: none;
+}
+
+@media print {
+  html.bill-printing-active,
+  html.bill-printing-active body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  /* Hide everything else on screen when printing via #bill-print-root portal */
+  html.bill-printing-active body > *:not(#bill-print-root) {
+    display: none !important;
+  }
+
+  html.bill-printing-active #bill-print-root {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  html.bill-printing-thermal80 #bill-print-root {
+    width: 80mm !important;
+    max-width: 80mm !important;
+  }
+
+  html.bill-printing-a4 #bill-print-root {
+    width: 100% !important;
+    max-width: none !important;
+  }
+
+  .bill-avoid-break {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+}

@@ -1,6 +1,7 @@
 'use server';
 
-import { revalidatePath } from 'next/cache';
+import { revalidatePath, revalidateTag } from 'next/cache';
+import { invalidateMemoryCache } from '@/lib/memory-cache';
 import {
   collection,
   addDoc,
@@ -280,12 +281,19 @@ export async function recordSaleReturnAction(
       return returnDocRef.id;
     });
 
+    invalidateMemoryCache('sales');
+    invalidateMemoryCache('products');
+    invalidateMemoryCache('customers');
+    revalidateTag('sales');
+    revalidateTag('products');
+    revalidateTag('customers');
     revalidatePath('/sales');
     revalidatePath(`/sales/${saleId}`);
     revalidatePath('/sales/returns');
     if (payload.saleId) revalidatePath(`/sales/returns/${newReturnId}`);
     revalidatePath('/customers');
     revalidatePath('/products');
+    revalidatePath('/alerts');
     revalidatePath('/dashboard');
 
     return {

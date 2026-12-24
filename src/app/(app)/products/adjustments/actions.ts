@@ -1,6 +1,7 @@
 'use server';
 
-import { revalidatePath } from 'next/cache';
+import { revalidatePath, revalidateTag } from 'next/cache';
+import { invalidateMemoryCache } from '@/lib/memory-cache';
 import { collection, addDoc, getDocs, doc, getDoc, runTransaction, Timestamp } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { getSession } from '@/app/login/actions';
@@ -123,6 +124,8 @@ export async function recordInventoryAdjustmentAction(
       return newAdjustmentRef.id;
     });
 
+    invalidateMemoryCache('products');
+    revalidateTag('products');
     revalidatePath('/products');
     revalidatePath('/products/adjustments');
     revalidatePath(`/products/${productId}`);
@@ -218,9 +221,12 @@ export async function deleteInventoryAdjustmentAction(
       transaction.delete(adjustmentRef);
     });
 
+    invalidateMemoryCache('products');
+    revalidateTag('products');
     revalidatePath('/products');
     revalidatePath('/products/adjustments');
     revalidatePath('/dashboard');
+    revalidatePath('/alerts');
 
     return { success: true, message: 'Adjustment deleted and stock reversed.' };
   } catch (error) {

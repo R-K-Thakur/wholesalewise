@@ -116,40 +116,63 @@ export async function recordSaleAction(data: RecordSaleActionPayload) {
     }
   }
 
+  let deductedProductsCount = 0;
+  let unlistedItemsCount = 0;
+
   try {
     await runTransaction(db, async (transaction) => {
-      // READ PHASE: Read all products
-      const productsToUpdate: Array<{ ref: any; newStock: number }> = [];
+      // 1. AGGREGATE & READ PHASE: Read each unique product once and sum total base-unit deductions
+      const uniqueProductIds = Array.from(
+        new Set(
+          data.items
+            .map((item) => item.productId?.trim())
+            .filter((id): id is string => Boolean(id))
+        )
+      );
+
+      const productMap = new Map<string, { ref: any; data: Omit<Product, 'id'>; currentStock: number }>();
+      for (const pid of uniqueProductIds) {
+        const productRef = doc(db, PRODUCTS_COLLECTION, pid);
+        const productSnap = await transaction.get(productRef);
+        if (!productSnap.exists()) {
+          throw new Error(`Product (ID: ${pid}) not found in inventory.`);
+        }
+        const productData = productSnap.data() as Omit<Product, 'id'>;
+        const currentStock = Number(productData.quantityInStock);
+        productMap.set(pid, {
+          ref: productRef,
+          data: productData,
+          currentStock: Number.isFinite(currentStock) ? currentStock : 0,
+        });
+      }
+
+      // Compute combined deductions per unique product (fixes duplicate product rows overwriting each other)
+      const totalDeductionByProduct = new Map<string, number>();
       const saleItemsForDb: SaleItem[] = [];
       let itemsTotalAmount = 0;
 
       for (const item of data.items) {
-        if (item.productId && item.productId.trim() !== "") {
-          const productRef = doc(db, PRODUCTS_COLLECTION, item.productId);
-          const productSnap = await transaction.get(productRef);
+        const trimmedProductId = item.productId?.trim();
+        if (trimmedProductId) {
+          const entry = productMap.get(trimmedProductId)!;
+          const product = entry.data;
+          const convFactor =
+            typeof product.purchaseUnitConversionFactor === 'number' && product.purchaseUnitConversionFactor > 0
+              ? product.purchaseUnitConversionFactor
+              : 1;
 
-          if (!productSnap.exists()) {
-            throw new Error(`Product "${item.productNameSnapshot}" (ID: ${item.productId}) not found.`);
-          }
-
-          const product = productSnap.data() as Omit<Product, 'id'>;
-
-          let quantitySoldInBaseUnits = item.quantitySold;
+          let quantitySoldInBaseUnits = Number(item.quantitySold) || 0;
           if (item.soldUnit === product.purchaseUnit && product.baseUnit !== product.purchaseUnit) {
-            quantitySoldInBaseUnits = item.quantitySold * (product.purchaseUnitConversionFactor || 1);
+            quantitySoldInBaseUnits = quantitySoldInBaseUnits * convFactor;
           }
 
-          if (product.quantityInStock < quantitySoldInBaseUnits) {
-            throw new Error(
-              `Insufficient stock for "${item.productNameSnapshot}". Available (base units): ${product.quantityInStock}, Requested (base units): ${quantitySoldInBaseUnits}.`
-            );
-          }
-
-          const newStock = product.quantityInStock - quantitySoldInBaseUnits;
-          productsToUpdate.push({ ref: productRef, newStock });
+          totalDeductionByProduct.set(
+            trimmedProductId,
+            parseFloat(((totalDeductionByProduct.get(trimmedProductId) || 0) + quantitySoldInBaseUnits).toFixed(4))
+          );
 
           saleItemsForDb.push({
-            productId: item.productId,
+            productId: trimmedProductId,
             productNameSnapshot: product.name,
             baseUnitSnapshot: product.baseUnit,
             quantitySold: item.quantitySold,
@@ -158,7 +181,8 @@ export async function recordSaleAction(data: RecordSaleActionPayload) {
             total: item.quantitySold * item.pricePerUnitSold,
           });
         } else {
-          // Ad-hoc item
+          // Ad-hoc / unlisted item (not linked to inventory)
+          unlistedItemsCount++;
           saleItemsForDb.push({
             productNameSnapshot: item.productNameSnapshot,
             baseUnitSnapshot: item.baseUnitSnapshot,
@@ -170,6 +194,19 @@ export async function recordSaleAction(data: RecordSaleActionPayload) {
         }
         itemsTotalAmount += item.quantitySold * item.pricePerUnitSold;
       }
+
+      const productsToUpdate: Array<{ ref: any; newStock: number }> = [];
+      for (const [pid, totalQtyToDeduct] of totalDeductionByProduct.entries()) {
+        const entry = productMap.get(pid)!;
+        if (entry.currentStock + EPSILON < totalQtyToDeduct) {
+          throw new Error(
+            `Insufficient stock for "${entry.data.name}". Available (${entry.data.baseUnit}): ${entry.currentStock}, Requested (${entry.data.baseUnit}): ${totalQtyToDeduct}.`
+          );
+        }
+        const newStock = Math.max(0, parseFloat((entry.currentStock - totalQtyToDeduct).toFixed(4)));
+        productsToUpdate.push({ ref: entry.ref, newStock });
+      }
+      deductedProductsCount = productsToUpdate.length;
 
       // READ PHASE: Read customer if targetCustomerId exists
       let customerRef: any = null;
@@ -354,9 +391,17 @@ export async function recordSaleAction(data: RecordSaleActionPayload) {
       revalidatePath(`/customers/${targetCustomerId}`);
     }
     revalidatePath('/products');
+    revalidatePath('/alerts');
     revalidatePath('/dashboard');
 
-    return { success: true, message: 'Sale recorded successfully!' };
+    const msgParts: string[] = ['Sale recorded successfully!'];
+    if (deductedProductsCount > 0) {
+      msgParts.push(`Stock deducted for ${deductedProductsCount} product(s).`);
+    }
+    if (unlistedItemsCount > 0) {
+      msgParts.push(`(${unlistedItemsCount} unlisted item(s) not linked to inventory.)`);
+    }
+    return { success: true, message: msgParts.join(' ') };
   } catch (error) {
     console.error("Error recording sale:", error);
     return { success: false, message: `Failed to record sale: ${error instanceof Error ? error.message : 'Unknown error'}` };
@@ -649,6 +694,8 @@ export async function recordAdditionalPaymentAction(
     revalidateTag('customers');
     revalidatePath('/sales');
     revalidatePath('/customers');
+    revalidatePath('/products');
+    revalidatePath('/alerts');
     revalidatePath(`/sales/${saleId}`);
     revalidatePath('/dashboard');
     return { success: true, message: 'Payment recorded successfully.' };
@@ -695,30 +742,63 @@ export async function deleteSaleAction(saleId: string): Promise<{ success: boole
         customerSnap = await transaction.get(customerRef);
       }
 
-      // READ & PREPARE: products
-      const productsToUpdate: Array<{ ref: any; newStock: number; id: string; qtyRestored: number }> = [];
+      // READ & PREPARE: products (aggregate per unique productId so duplicate rows restore correctly)
+      const uniqueProductIds = Array.from(
+        new Set(
+          saleData.items
+            .map((item) => item.productId?.trim())
+            .filter((id): id is string => Boolean(id))
+        )
+      );
+
+      const productMap = new Map<string, { ref: any; data: Product; currentStock: number }>();
+      for (const pid of uniqueProductIds) {
+        const productRef = doc(db, PRODUCTS_COLLECTION, pid);
+        const productDoc = await transaction.get(productRef);
+        if (!productDoc.exists()) {
+          console.warn(`Product ID ${pid} from deleted sale ${saleId} not found. Stock cannot be restored for this item.`);
+          continue;
+        }
+        const productData = productDoc.data() as Product;
+        const currentStock = Number(productData.quantityInStock);
+        productMap.set(pid, {
+          ref: productRef,
+          data: productData,
+          currentStock: Number.isFinite(currentStock) ? currentStock : 0,
+        });
+      }
+
+      const qtyToRestoreByProduct = new Map<string, number>();
       for (const item of saleData.items) {
-        if (!item.productId) {
+        const pid = item.productId?.trim();
+        if (!pid) {
           console.log(`[deleteSaleAction] Item "${item.productNameSnapshot}" in sale ${saleId} is unlisted. Skipping stock restoration.`);
           continue;
         }
-        const productRef = doc(db, PRODUCTS_COLLECTION, item.productId);
-        const productDoc = await transaction.get(productRef);
+        const entry = productMap.get(pid);
+        if (!entry) continue;
 
-        if (!productDoc.exists()) {
-          console.warn(`Product ID ${item.productId} (Snapshot: ${item.productNameSnapshot}) from deleted sale ${saleId} not found. Stock cannot be restored for this item.`);
-          continue;
+        const productData = entry.data;
+        let quantityToRestoreInBaseUnits = Number(item.quantitySold) || 0;
+        const convFactor =
+          typeof productData.purchaseUnitConversionFactor === 'number' && productData.purchaseUnitConversionFactor > 0
+            ? productData.purchaseUnitConversionFactor
+            : 1;
+        if (item.soldUnit === productData.purchaseUnit && productData.baseUnit !== productData.purchaseUnit) {
+          quantityToRestoreInBaseUnits = quantityToRestoreInBaseUnits * convFactor;
         }
 
-        const productData = productDoc.data() as Product;
-        let quantityToRestoreInBaseUnits = item.quantitySold;
+        qtyToRestoreByProduct.set(
+          pid,
+          parseFloat(((qtyToRestoreByProduct.get(pid) || 0) + quantityToRestoreInBaseUnits).toFixed(4))
+        );
+      }
 
-        if (item.soldUnit === productData.purchaseUnit && productData.baseUnit !== productData.purchaseUnit && productData.purchaseUnitConversionFactor > 0) {
-          quantityToRestoreInBaseUnits = item.quantitySold * productData.purchaseUnitConversionFactor;
-        }
-
-        const newStockInBaseUnits = (productData.quantityInStock || 0) + quantityToRestoreInBaseUnits;
-        productsToUpdate.push({ ref: productRef, newStock: newStockInBaseUnits, id: item.productId, qtyRestored: quantityToRestoreInBaseUnits });
+      const productsToUpdate: Array<{ ref: any; newStock: number; id: string; qtyRestored: number }> = [];
+      for (const [pid, qtyRestored] of qtyToRestoreByProduct.entries()) {
+        const entry = productMap.get(pid)!;
+        const newStockInBaseUnits = parseFloat((entry.currentStock + qtyRestored).toFixed(4));
+        productsToUpdate.push({ ref: entry.ref, newStock: newStockInBaseUnits, id: pid, qtyRestored });
       }
 
       // WRITE: products
@@ -781,6 +861,8 @@ export async function deleteSaleAction(saleId: string): Promise<{ success: boole
     if (customerIdForReval) {
       revalidatePath(`/customers/${customerIdForReval}`);
     }
+    revalidatePath('/products');
+    revalidatePath('/alerts');
     revalidatePath('/dashboard');
 
     return { success: true, message: 'Sale deleted successfully and product stock (for listed items) restored.' };
@@ -881,55 +963,77 @@ export async function updateSaleAction(
         customerSnap = await transaction.get(customerRef);
       }
 
-      const stockChanges = new Map<string, number>();
+      // Collect all unique product IDs across both original and updated sale items
+      const allProductIds = Array.from(
+        new Set(
+          [...originalSaleData.items, ...updatedItemsForAction]
+            .map((item) => item.productId?.trim())
+            .filter((id): id is string => Boolean(id))
+        )
+      );
 
-      const originalItemsMap = new Map(originalSaleData.items.map(item => [item.productId, item]));
-      const updatedItemsMap = new Map(updatedItemsForAction.map(item => [item.productId, item]));
-      
-      const allProductIds = new Set([...originalItemsMap.keys(), ...updatedItemsMap.keys()].filter(id => id));
-
+      // READ PHASE: Read each unique product document once
+      const productMap = new Map<string, { ref: any; data: Product; currentStock: number }>();
       for (const productId of allProductIds) {
-        if (!productId) continue;
-        const originalItem = originalItemsMap.get(productId);
-        const updatedItem = updatedItemsMap.get(productId);
-
         const productRef = doc(db, PRODUCTS_COLLECTION, productId);
         const productSnap = await transaction.get(productRef);
         if (!productSnap.exists()) {
-            throw new Error(`Product with ID ${productId} not found during update.`);
+          throw new Error(`Product with ID ${productId} not found during update.`);
         }
-        const product = productSnap.data() as Product;
-
-        const getQuantityInBaseUnits = (item: SaleItem) => {
-            if (item.soldUnit === product.purchaseUnit && product.baseUnit !== product.purchaseUnit) {
-                return item.quantitySold * (product.purchaseUnitConversionFactor || 1);
-            }
-            return item.quantitySold;
-        }
-
-        const originalQtyInBase = originalItem ? getQuantityInBaseUnits(originalItem) : 0;
-        const updatedQtyInBase = updatedItem ? getQuantityInBaseUnits(updatedItem) : 0;
-        const stockDifference = originalQtyInBase - updatedQtyInBase;
-
-        if (stockDifference !== 0) {
-            stockChanges.set(productId, (stockChanges.get(productId) || 0) + stockDifference);
-        }
+        const productData = productSnap.data() as Product;
+        const currentStock = Number(productData.quantityInStock);
+        productMap.set(productId, {
+          ref: productRef,
+          data: productData,
+          currentStock: Number.isFinite(currentStock) ? currentStock : 0,
+        });
       }
-      
-      for (const [productId, stockChange] of stockChanges.entries()) {
-        const productRef = doc(db, PRODUCTS_COLLECTION, productId);
-        const productSnap = await transaction.get(productRef);
-        const product = productSnap.data() as Product;
-        const newStock = product.quantityInStock + stockChange;
 
-        if (newStock < 0) {
-            throw new Error(`Insufficient stock for "${product.name}". Required: ${-stockChange}, Available: ${product.quantityInStock - (stockChanges.get(productId) || 0)}`);
+      const sumByProductId = (items: SaleItem[]) => {
+        const totals = new Map<string, number>();
+        for (const item of items) {
+          const pid = item.productId?.trim();
+          if (!pid) continue;
+          const entry = productMap.get(pid);
+          if (!entry) continue;
+          const product = entry.data;
+          const convFactor =
+            typeof product.purchaseUnitConversionFactor === 'number' && product.purchaseUnitConversionFactor > 0
+              ? product.purchaseUnitConversionFactor
+              : 1;
+          let qtyInBase = Number(item.quantitySold) || 0;
+          if (item.soldUnit === product.purchaseUnit && product.baseUnit !== product.purchaseUnit) {
+            qtyInBase = qtyInBase * convFactor;
+          }
+          totals.set(pid, parseFloat(((totals.get(pid) || 0) + qtyInBase).toFixed(4)));
         }
-        transaction.update(productRef, { 
-            quantityInStock: newStock,
-            updatedAt: Timestamp.now().toDate().toISOString(),
-            lastStockUpdateByEmail: userEmail,
-            lastStockUpdateByName: userName
+        return totals;
+      };
+
+      const originalTotals = sumByProductId(originalSaleData.items);
+      const updatedTotals = sumByProductId(updatedItemsForAction);
+      const nowForStock = Timestamp.now().toDate().toISOString();
+
+      // WRITE PHASE (product stock): apply net difference once per product
+      for (const productId of allProductIds) {
+        const entry = productMap.get(productId)!;
+        const originalQtyInBase = originalTotals.get(productId) || 0;
+        const updatedQtyInBase = updatedTotals.get(productId) || 0;
+        const stockDifference = parseFloat((originalQtyInBase - updatedQtyInBase).toFixed(4));
+
+        if (Math.abs(stockDifference) <= 0.0001) continue;
+
+        const newStock = parseFloat((entry.currentStock + stockDifference).toFixed(4));
+        if (newStock < -EPSILON) {
+          throw new Error(
+            `Insufficient stock for "${entry.data.name}". Available: ${entry.currentStock}, Additional required: ${Math.abs(stockDifference)}.`
+          );
+        }
+        transaction.update(entry.ref, {
+          quantityInStock: Math.max(0, newStock),
+          updatedAt: nowForStock,
+          lastStockUpdateByEmail: userEmail,
+          lastStockUpdateByName: userName,
         });
       }
 
@@ -1011,6 +1115,8 @@ export async function updateSaleAction(
     revalidateTag('customers');
     revalidatePath('/sales');
     revalidatePath('/customers');
+    revalidatePath('/products');
+    revalidatePath('/alerts');
     revalidatePath(`/sales/${saleId}`);
     revalidatePath('/dashboard');
 

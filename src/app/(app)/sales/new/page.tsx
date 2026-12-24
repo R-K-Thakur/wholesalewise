@@ -543,6 +543,20 @@ function SaleForm({ allProducts, allCustomers, onProductAdded, currentUserRole }
       let baseUnitForPayload: ProductUnit;
       let productIdForPayload: string | undefined = formItem.productId || undefined;
 
+      if (!productIdForPayload && currentItemSearchText !== "") {
+        // Auto-link typed product if it exactly matches an existing product's name, SKU, or barcode
+        const lowerSearch = currentItemSearchText.toLowerCase();
+        const autoMatched = allProducts.find(
+          (p) =>
+            p.name.trim().toLowerCase() === lowerSearch ||
+            (p.sku && p.sku.trim().toLowerCase() === lowerSearch) ||
+            (p.barcode && p.barcode.trim().toLowerCase() === lowerSearch)
+        );
+        if (autoMatched) {
+          productIdForPayload = autoMatched.id;
+        }
+      }
+
       if (productIdForPayload) {
         const product = allProducts.find(p => p.id === productIdForPayload);
         if (!product) {
@@ -638,6 +652,7 @@ function SaleForm({ allProducts, allCustomers, onProductAdded, currentUserRole }
         form.reset();
         setItemSearchTexts((form.getValues("items") || []).map(() => ""));
         router.push('/sales');
+        router.refresh();
       } else {
         toast({
           title: "Error Recording Sale",
@@ -1080,6 +1095,19 @@ function SaleForm({ allProducts, allCustomers, onProductAdded, currentUserRole }
                               </PopoverContent>
                             </Popover>
                             <FormMessage>{form.formState.errors.items?.[index]?.productId?.message}</FormMessage>
+                            {selectedProductForUnits ? (
+                              <p className="text-[11px] text-emerald-700 dark:text-emerald-400 mt-1 flex items-center gap-1">
+                                <Check className="h-3 w-3 shrink-0" />
+                                <span>
+                                  Linked to inventory • Stock: {selectedProductForUnits.quantityInStock} {selectedProductForUnits.baseUnit}
+                                </span>
+                              </p>
+                            ) : isAdHocItem ? (
+                              <p className="text-[11px] text-amber-600 dark:text-amber-400 mt-1 flex items-center gap-1">
+                                <AlertCircle className="h-3 w-3 shrink-0" />
+                                <span>Unlisted item — stock won&apos;t be deducted (select from list or click Add)</span>
+                              </p>
+                            ) : null}
                           </div>
 
                           {isAdHocItem && (
