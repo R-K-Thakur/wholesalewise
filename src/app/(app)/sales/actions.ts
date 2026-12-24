@@ -80,46 +80,46 @@ const mapDocToSale = (document: import('firebase/firestore').DocumentSnapshot | 
 };
 
 export async function recordSaleAction(data: RecordSaleActionPayload) {
-  const session = await getSession();
-  if (!session) {
-    return { success: false, message: "User session not found or invalid. Cannot record sale." };
-  }
-  const userEmail = session.email;
-  const userName = session.name;
-  console.log(`[recordSaleAction] Recording sale. User Name: '${userName}', User Email: '${userEmail}'`);
-
   let targetCustomerId = data.customerId?.trim() || undefined;
-  let isNewCustomer = false;
-  const trimmedCustomerName = data.customerName?.trim() || '';
-  const trimmedCustomerPhone = data.customerPhone?.trim() || '';
-
-  // Look up existing customer if customerId not explicitly provided, but customerName provided
-  if (!targetCustomerId && trimmedCustomerName) {
-    try {
-      const custQuery = query(
-        collection(db, CUSTOMERS_COLLECTION),
-        where('name', '==', trimmedCustomerName)
-      );
-      const custSnap = await getDocs(custQuery);
-      if (!custSnap.empty) {
-        targetCustomerId = custSnap.docs[0].id;
-      } else {
-        const newCustRef = doc(collection(db, CUSTOMERS_COLLECTION));
-        targetCustomerId = newCustRef.id;
-        isNewCustomer = true;
-      }
-    } catch (e) {
-      console.warn('Customer lookup fallback:', e);
-      const newCustRef = doc(collection(db, CUSTOMERS_COLLECTION));
-      targetCustomerId = newCustRef.id;
-      isNewCustomer = true;
-    }
-  }
-
   let deductedProductsCount = 0;
   let unlistedItemsCount = 0;
 
   try {
+    const session = await getSession();
+    if (!session) {
+      return { success: false, message: "User session not found or invalid. Please log in again." };
+    }
+    const userEmail = session.email;
+    const userName = session.name;
+    console.log(`[recordSaleAction] Recording sale. User Name: '${userName}', User Email: '${userEmail}'`);
+
+    let isNewCustomer = false;
+    const trimmedCustomerName = data.customerName?.trim() || '';
+    const trimmedCustomerPhone = data.customerPhone?.trim() || '';
+
+    // Look up existing customer if customerId not explicitly provided, but customerName provided
+    if (!targetCustomerId && trimmedCustomerName) {
+      try {
+        const custQuery = query(
+          collection(db, CUSTOMERS_COLLECTION),
+          where('name', '==', trimmedCustomerName)
+        );
+        const custSnap = await getDocs(custQuery);
+        if (!custSnap.empty) {
+          targetCustomerId = custSnap.docs[0].id;
+        } else {
+          const newCustRef = doc(collection(db, CUSTOMERS_COLLECTION));
+          targetCustomerId = newCustRef.id;
+          isNewCustomer = true;
+        }
+      } catch (e) {
+        console.warn('Customer lookup fallback:', e);
+        const newCustRef = doc(collection(db, CUSTOMERS_COLLECTION));
+        targetCustomerId = newCustRef.id;
+        isNewCustomer = true;
+      }
+    }
+
     await runTransaction(db, async (transaction) => {
       // 1. AGGREGATE & READ PHASE: Read each unique product once and sum total base-unit deductions
       const uniqueProductIds = Array.from(
@@ -235,9 +235,9 @@ export async function recordSaleAction(data: RecordSaleActionPayload) {
       calculatedDiscount = Math.min(itemsTotalAmount, calculatedDiscount);
 
       const finalBillTotalAmount = parseFloat(
-        Math.max(0, itemsTotalAmount - calculatedDiscount + (data.packagingCharges || 0) + (data.transportCharges || 0)).toFixed(2)
+        Math.max(0, itemsTotalAmount - calculatedDiscount + (Number(data.packagingCharges) || 0) + (Number(data.transportCharges) || 0)).toFixed(2)
       );
-      const totalPaidAmountForSale = parseFloat(data.amountPaid.toFixed(2));
+      const totalPaidAmountForSale = parseFloat((Number(data.amountPaid) || 0).toFixed(2));
 
       if (Math.abs(finalBillTotalAmount - data.totalAmount) > EPSILON) {
          console.warn(`Client-side totalAmount ${data.totalAmount} differs from server-calculated ${finalBillTotalAmount}. Using server total.`);
@@ -277,8 +277,6 @@ export async function recordSaleAction(data: RecordSaleActionPayload) {
 
       const newSaleDataObject: any = {
         customerName: trimmedCustomerName,
-        customerPhone: trimmedCustomerPhone || undefined,
-        customerId: targetCustomerId || undefined,
         customerNameInitiallyEmpty: !trimmedCustomerName || trimmedCustomerName === '',
         saleDate: data.saleDate,
         saleType: data.saleType === 'retail' ? 'retail' : 'wholesale',
@@ -294,6 +292,13 @@ export async function recordSaleAction(data: RecordSaleActionPayload) {
         recordedByEmail: userEmail,
         recordedByName: userName,
       };
+
+      if (trimmedCustomerPhone) {
+        newSaleDataObject.customerPhone = trimmedCustomerPhone;
+      }
+      if (targetCustomerId) {
+        newSaleDataObject.customerId = targetCustomerId;
+      }
 
       if (data.saleType !== 'wholesale' && calculatedDiscount > 0) {
         newSaleDataObject.discountType = data.discountType || 'fixed';

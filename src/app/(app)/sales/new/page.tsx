@@ -644,27 +644,32 @@ function SaleForm({ allProducts, allCustomers, onProductAdded, currentUserRole }
 
     try {
       const result = await recordSaleAction(payload);
-      if (result.success) {
+      if (result && result.success) {
         toast({
           title: "Success!",
           description: result.message,
         });
-        form.reset();
-        setItemSearchTexts((form.getValues("items") || []).map(() => ""));
         router.push('/sales');
         router.refresh();
       } else {
         toast({
           title: "Error Recording Sale",
-          description: result.message || "Failed to record sale.",
+          description: result?.message || "Failed to record sale.",
           variant: "destructive",
         });
       }
     } catch (error) {
       console.error("Failed to record sale:", error);
+      const rawMessage = error instanceof Error ? error.message : String(error || "");
+      const isStaleAction =
+        rawMessage.includes("Failed to find Server Action") ||
+        rawMessage.includes("unexpected response") ||
+        rawMessage.includes("older or newer deployment");
       toast({
-        title: "Error",
-        description: "An unexpected error occurred while recording the sale. Please try again.",
+        title: isStaleAction ? "Page Out of Date" : "Error Recording Sale",
+        description: isStaleAction
+          ? "A new update was deployed. Please refresh this page (Ctrl+R) and submit the bill again."
+          : rawMessage || "An unexpected error occurred while recording the sale. Please try again.",
         variant: "destructive",
       });
     }
