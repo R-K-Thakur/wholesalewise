@@ -119,6 +119,7 @@ export default function SaleDetailPage() {
 
   const [documentType, setDocumentType] = useState<DocumentType>('Invoice');
   const [invoiceSettings, setInvoiceSettings] = useState<InvoiceSettings>(DEFAULT_INVOICE_SETTINGS);
+  const [selectedPrintFormat, setSelectedPrintFormat] = useState<BillPrintMode>('thermal80');
   const [activePrintMode, setActivePrintMode] = useState<BillPrintMode | null>(null);
   const [isMounted, setIsMounted] = useState(false);
 
@@ -186,7 +187,9 @@ export default function SaleDetailPage() {
           setSale(fetchedSale);
           setSession(currentSession);
           setReturnsHistory(fetchedReturns);
-          setInvoiceSettings(resolveInvoiceSettings(fetchedInvoiceSettings, currentSession));
+          const resolvedSettings = resolveInvoiceSettings(fetchedInvoiceSettings, currentSession);
+          setInvoiceSettings(resolvedSettings);
+          setSelectedPrintFormat(resolvedSettings.defaultPrintMode === 'a4' ? 'a4' : 'thermal80');
           if (fetchedSale) {
             setEditingCustomerName(fetchedSale.customerName || "");
             if (fetchedSale.totalAmountDue > EPSILON) {
@@ -1236,165 +1239,96 @@ export default function SaleDetailPage() {
         </div>
       </div>
 
-      {/* ================= DIRECT PRINT & DOWNLOAD PANEL (2 Print Types) ================= */}
-      <Card className="border-primary/25 shadow-sm">
-        <CardHeader className="p-4 pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <CardTitle className="text-base flex items-center gap-2">
-              <Printer className="h-4 w-4 text-primary" /> Print or Download Bill
-            </CardTitle>
-            <CardDescription className="text-xs mt-0.5">
-              Tap <strong>Direct Print</strong> to open the print preview instantly on Windows, Android, or iOS.
-            </CardDescription>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Select value={documentType} onValueChange={(value: DocumentType) => setDocumentType(value)}>
-              <SelectTrigger className="w-[140px] h-9" aria-label="Select Document Type">
-                <FileText className="h-4 w-4 text-muted-foreground mr-1" />
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="Invoice">Invoice</SelectItem>
-                <SelectItem value="Estimate">Estimate</SelectItem>
-                <SelectItem value="Quotation">Quotation</SelectItem>
-              </SelectContent>
-            </Select>
-            {session?.role === 'owner' && (
-              <Button variant="ghost" size="sm" asChild className="h-9 text-xs gap-1.5">
-                <Link href="/admin/settings?tab=billing">
-                  <Settings2 className="h-3.5 w-3.5" /> Customize Layout
-                </Link>
-              </Button>
-            )}
-          </div>
-        </CardHeader>
-        <CardContent className="p-4 pt-0">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {/* Option 1: Thermal 80mm Receipt */}
-            <div
-              className={cn(
-                "rounded-xl border p-3.5 flex flex-col gap-3 transition-colors",
-                invoiceSettings.defaultPrintMode === 'thermal80'
-                  ? "border-primary bg-primary/5"
-                  : "border-border bg-card"
-              )}
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <div className="p-2 rounded-lg bg-background border">
-                    <Receipt className="h-4 w-4 text-primary" />
-                  </div>
-                  <div>
-                    <p className="text-sm font-semibold leading-tight flex items-center gap-2">
-                      Thermal 80mm Receipt
-                      {invoiceSettings.defaultPrintMode === 'thermal80' && (
-                        <Badge variant="default" className="text-[10px] px-1.5 py-0 h-4">Default</Badge>
-                      )}
-                    </p>
-                    <p className="text-xs text-muted-foreground mt-0.5">Fast roll receipt printer format</p>
-                  </div>
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  onClick={() => handleDirectPrint('thermal80')}
-                  disabled={isUpdatingStatus}
-                  className="flex-1 gap-2 font-semibold"
-                >
-                  <Printer className="h-4 w-4" /> Print Thermal 80mm
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handlePreviewThermalReceipt}
-                  disabled={isProcessingThermalPdf || isProcessingA4Pdf || isUpdatingStatus}
-                  className="h-10 gap-1"
-                  title="Preview 80mm Thermal PDF"
-                >
-                  {isProcessingThermalPdf ? <Loader2 className="h-4 w-4 animate-spin" /> : <Eye className="h-4 w-4" />}
-                  <span className="hidden sm:inline">Preview</span>
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handleDownloadThermalReceipt}
-                  disabled={isProcessingThermalPdf || isProcessingA4Pdf || isUpdatingStatus}
-                  className="h-10 gap-1"
-                  title="Download 80mm Thermal PDF"
-                >
-                  <Download className="h-4 w-4" />
-                  <span className="hidden sm:inline">PDF</span>
-                </Button>
-              </div>
-            </div>
+      {/* ================= CLEAN PRINT BAR (Thermal default / A4 + Print A4 Thermal) ================= */}
+      <div className="flex flex-wrap items-center gap-2.5 rounded-xl border bg-card p-3 shadow-sm">
+        <Select value={documentType} onValueChange={(value: DocumentType) => setDocumentType(value)}>
+          <SelectTrigger className="w-[130px] h-9" aria-label="Select Document Type">
+            <FileText className="h-4 w-4 text-muted-foreground mr-1" />
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="Invoice">Invoice</SelectItem>
+            <SelectItem value="Estimate">Estimate</SelectItem>
+            <SelectItem value="Quotation">Quotation</SelectItem>
+          </SelectContent>
+        </Select>
 
-            {/* Option 2: A4 Wholesale Bill */}
-            <div
-              className={cn(
-                "rounded-xl border p-3.5 flex flex-col gap-3 transition-colors",
-                invoiceSettings.defaultPrintMode === 'a4'
-                  ? "border-primary bg-primary/5"
-                  : "border-border bg-card"
-              )}
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <div className="p-2 rounded-lg bg-background border">
-                    <FileText className="h-4 w-4 text-primary" />
-                  </div>
-                  <div>
-                    <p className="text-sm font-semibold leading-tight flex items-center gap-2">
-                      A4 Wholesale Bill
-                      {invoiceSettings.defaultPrintMode === 'a4' && (
-                        <Badge variant="default" className="text-[10px] px-1.5 py-0 h-4">Default</Badge>
-                      )}
-                    </p>
-                    <p className="text-xs text-muted-foreground mt-0.5">Full invoice with bank, UPI &amp; signature</p>
-                  </div>
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  variant={invoiceSettings.defaultPrintMode === 'a4' ? "default" : "secondary"}
-                  onClick={() => handleDirectPrint('a4')}
-                  disabled={isUpdatingStatus}
-                  className="flex-1 gap-2 font-semibold"
-                >
-                  <Printer className="h-4 w-4" /> Print A4 Bill
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handlePreviewA4Bill}
-                  disabled={isProcessingA4Pdf || isProcessingThermalPdf || isUpdatingStatus}
-                  className="h-10 gap-1"
-                  title="Preview A4 Wholesale PDF"
-                >
-                  {isProcessingA4Pdf ? <Loader2 className="h-4 w-4 animate-spin" /> : <Eye className="h-4 w-4" />}
-                  <span className="hidden sm:inline">Preview</span>
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handleDownloadA4Pdf}
-                  disabled={isProcessingA4Pdf || isProcessingThermalPdf || isUpdatingStatus}
-                  className="h-10 gap-1"
-                  title="Download A4 Wholesale PDF"
-                >
-                  <Download className="h-4 w-4" />
-                  <span className="hidden sm:inline">PDF</span>
-                </Button>
-              </div>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
+        {/* Format Checkboxes: Thermal (default) vs A4 */}
+        <div
+          className="flex items-center gap-3 rounded-lg border bg-muted/40 px-3 h-9"
+          role="radiogroup"
+          aria-label="Print format"
+        >
+          <label className="flex items-center gap-1.5 text-sm font-medium cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={selectedPrintFormat === 'thermal80'}
+              onChange={() => setSelectedPrintFormat('thermal80')}
+              className="h-4 w-4 accent-primary rounded cursor-pointer"
+            />
+            <span>Thermal 80mm</span>
+          </label>
+          <span className="h-4 w-px bg-border" aria-hidden="true" />
+          <label className="flex items-center gap-1.5 text-sm font-medium cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={selectedPrintFormat === 'a4'}
+              onChange={() => setSelectedPrintFormat('a4')}
+              className="h-4 w-4 accent-primary rounded cursor-pointer"
+            />
+            <span>A4</span>
+          </label>
+        </div>
+
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            if (selectedPrintFormat === 'thermal80') {
+              handlePreviewThermalReceipt();
+            } else {
+              handlePreviewA4Bill();
+            }
+          }}
+          disabled={isUpdatingStatus}
+          className="h-9 gap-1.5"
+        >
+          <Eye className="h-4 w-4" />
+          Preview
+        </Button>
+
+        <Button
+          type="button"
+          size="sm"
+          onClick={() => handleDirectPrint(selectedPrintFormat)}
+          disabled={isUpdatingStatus}
+          className="h-9 gap-1.5 font-semibold"
+        >
+          <Printer className="h-4 w-4" />
+          Print {selectedPrintFormat === 'thermal80' ? 'Thermal' : 'A4'}
+        </Button>
+
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          onClick={handleGenerateA4ThermalLayout}
+          disabled={isProcessingA4Thermal || isUpdatingStatus}
+          className="h-9 gap-1.5"
+        >
+          {isProcessingA4Thermal ? <Loader2 className="h-4 w-4 animate-spin" /> : <Printer className="h-4 w-4" />}
+          Print A4 Thermal
+        </Button>
+
+        {session?.role === 'owner' && (
+          <Button variant="ghost" size="sm" asChild className="h-9 text-xs gap-1.5 ml-auto">
+            <Link href="/admin/settings?tab=billing">
+              <Settings2 className="h-3.5 w-3.5" /> Customize Layout
+            </Link>
+          </Button>
+        )}
+      </div>
 
 
       <Card>
@@ -1737,21 +1671,16 @@ export default function SaleDetailPage() {
         <DialogContent className="max-w-4xl h-[90vh] flex flex-col p-0">
           <DialogHeader className="p-4 border-b flex flex-row items-center justify-between space-y-0 pr-12">
             <DialogTitle>{documentType} Preview (A4 Wholesale)</DialogTitle>
-            <div className="flex items-center gap-2">
-              <Button size="sm" variant="outline" onClick={handleDownloadA4Pdf} className="gap-1.5">
-                <Download className="h-4 w-4" /> Download PDF
-              </Button>
-              <Button
-                size="sm"
-                onClick={() => {
-                  setIsA4PreviewModalOpen(false);
-                  handleDirectPrint('a4');
-                }}
-                className="gap-1.5"
-              >
-                <Printer className="h-4 w-4" /> Print Now
-              </Button>
-            </div>
+            <Button
+              size="sm"
+              onClick={() => {
+                setIsA4PreviewModalOpen(false);
+                handleDirectPrint('a4');
+              }}
+              className="gap-1.5"
+            >
+              <Printer className="h-4 w-4" /> Print A4
+            </Button>
           </DialogHeader>
           <div className="flex-1 p-4 overflow-y-auto bg-muted/50">
             <div className="max-w-[794px] mx-auto shadow-md bg-white rounded-md overflow-hidden">
@@ -1770,21 +1699,16 @@ export default function SaleDetailPage() {
         <DialogContent className="max-w-sm sm:max-w-md h-[85vh] flex flex-col p-0">
           <DialogHeader className="p-4 border-b flex flex-row items-center justify-between space-y-0 pr-12">
             <DialogTitle>Thermal 80mm Preview</DialogTitle>
-            <div className="flex items-center gap-2">
-              <Button size="sm" variant="outline" onClick={handleDownloadThermalReceipt} className="gap-1">
-                <Download className="h-3.5 w-3.5" /> PDF
-              </Button>
-              <Button
-                size="sm"
-                onClick={() => {
-                  setIsThermalPreviewModalOpen(false);
-                  handleDirectPrint('thermal80');
-                }}
-                className="gap-1"
-              >
-                <Printer className="h-3.5 w-3.5" /> Print
-              </Button>
-            </div>
+            <Button
+              size="sm"
+              onClick={() => {
+                setIsThermalPreviewModalOpen(false);
+                handleDirectPrint('thermal80');
+              }}
+              className="gap-1.5"
+            >
+              <Printer className="h-4 w-4" /> Print Thermal
+            </Button>
           </DialogHeader>
           <div className="flex-1 p-4 overflow-y-auto bg-muted/50 flex justify-center items-start">
             <Thermal80mmReceiptTemplate
