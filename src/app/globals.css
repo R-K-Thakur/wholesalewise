@@ -123,9 +123,29 @@
     color: #000000 !important;
   }
 
-  html.bill-printing-thermal80 #bill-print-root {
-    width: 80mm !important;
+  html.bill-printing-thermal80,
+  html.bill-printing-thermal80 body {
+    width: 100% !important;
     max-width: 80mm !important;
+    margin: 0 auto !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  html.bill-printing-thermal80 #bill-print-root {
+    width: 100% !important;
+    max-width: 72mm !important;
+    margin: 0 auto !important;
+    padding: 0 !important;
+  }
+
+  html.bill-printing-thermal80 #bill-print-root * {
+    color: #000000 !important;
+    border-color: #000000 !important;
+    box-shadow: none !important;
+    text-shadow: none !important;
+    -webkit-font-smoothing: none !important;
   }
 
   html.bill-printing-a4 #bill-print-root {

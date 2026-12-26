@@ -846,8 +846,9 @@ export function WholesaleA4BillTemplate({
 }
 
 /**
- * High-contrast 80mm Thermal Receipt layout (72mm printable width inside 80mm roll).
- * Crisp black-on-white typography built for fast direct printing on Windows, Android, and iOS.
+ * Crisp 203-DPI-ready 80mm Thermal Receipt layout (72mm max printable width inside 80mm roll).
+ * Uses pure #000000 ink, pt-based typography, fixed table columns, and safe margins so
+ * direct printing matches preview cleanly on Epson, TVS, Rugtek, Xprinter, Android & iOS.
  */
 export function Thermal80mmReceiptTemplate({
   sale,
@@ -868,147 +869,221 @@ export function Thermal80mmReceiptTemplate({
   );
   const qrValue = settings.showUpiOnBill && upiUri ? upiUri : pageUrlForQr || "";
 
+  const fmtQty = (qty: number) => (Number.isInteger(qty) ? String(qty) : qty.toFixed(2));
+
   return (
     <div
-      className={isPreview ? "mx-auto rounded-md border shadow-sm bg-white" : ""}
+      className={isPreview ? "mx-auto rounded-md border border-neutral-300 shadow-sm bg-white" : "thermal-receipt-sheet"}
       style={{
-        width: isPreview ? "302px" : "78mm",
-        maxWidth: "100%",
-        padding: isPreview ? "12px 12px 18px 12px" : "3mm 3.5mm 10mm 3.5mm",
+        width: "100%",
+        maxWidth: isPreview ? "288px" : "72mm",
+        margin: "0 auto",
+        padding: isPreview ? "12px 10px 18px 10px" : "2.5mm 2mm 12mm 2mm",
         backgroundColor: "#ffffff",
         color: "#000000",
-        fontFamily: 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif',
-        fontSize: "11px",
+        fontFamily: 'Arial, Helvetica, "Liberation Sans", sans-serif',
+        fontSize: isPreview ? "11.5px" : "8.8pt",
         lineHeight: 1.32,
         boxSizing: "border-box",
+        WebkitPrintColorAdjust: "exact",
+        printColorAdjust: "exact",
       }}
     >
-      {/* Header */}
-      <div style={{ textAlign: "center", paddingBottom: "6px" }}>
+      {/* Shop Header */}
+      <div style={{ textAlign: "center", paddingBottom: "4px" }}>
         <div
           style={{
-            fontSize: "15px",
-            fontWeight: 800,
+            fontSize: isPreview ? "17px" : "13.5pt",
+            fontWeight: 900,
             letterSpacing: "0.02em",
             textTransform: "uppercase",
             lineHeight: 1.15,
+            color: "#000000",
           }}
         >
           {settings.shopName || "ROHAN VARIETY STORE"}
         </div>
         {(settings.thermalHeaderNote?.trim() || settings.shopTagline?.trim()) && (
-          <div style={{ fontSize: "9.5px", fontWeight: 600, marginTop: "2px" }}>
+          <div style={{ fontSize: isPreview ? "10.5px" : "8pt", fontWeight: 700, marginTop: "2px", color: "#000000" }}>
             {settings.thermalHeaderNote?.trim() || settings.shopTagline}
           </div>
         )}
         {settings.shopAddress?.trim() && (
-          <div style={{ fontSize: "9.5px", marginTop: "2px", whiteSpace: "pre-line" }}>
+          <div
+            style={{
+              fontSize: isPreview ? "10.5px" : "8pt",
+              fontWeight: 600,
+              marginTop: "2px",
+              whiteSpace: "pre-line",
+              color: "#000000",
+            }}
+          >
             {settings.shopAddress}
           </div>
         )}
         {settings.shopContact?.trim() && (
-          <div style={{ fontSize: "9.5px", marginTop: "1px", fontWeight: 600 }}>
+          <div style={{ fontSize: isPreview ? "11px" : "8.5pt", marginTop: "2px", fontWeight: 700, color: "#000000" }}>
             Ph: {settings.shopContact}
           </div>
         )}
         {settings.gstNumber?.trim() && (
-          <div style={{ fontSize: "9px", marginTop: "1px" }}>GSTIN: {settings.gstNumber}</div>
+          <div style={{ fontSize: isPreview ? "10px" : "7.8pt", marginTop: "1px", fontWeight: 700, color: "#000000" }}>
+            GSTIN: {settings.gstNumber}
+          </div>
         )}
       </div>
 
       {/* Document Type Banner */}
       <div
         style={{
-          borderTop: "1.5px dashed #000000",
-          borderBottom: "1.5px dashed #000000",
+          borderTop: "1.5pt solid #000000",
+          borderBottom: "1.5pt solid #000000",
           padding: "3px 0",
           textAlign: "center",
-          fontWeight: 800,
-          fontSize: "11px",
-          letterSpacing: "0.05em",
+          fontWeight: 900,
+          fontSize: isPreview ? "12px" : "9.5pt",
+          letterSpacing: "0.06em",
           textTransform: "uppercase",
-          marginBottom: "5px",
+          margin: "4px 0 5px 0",
+          color: "#000000",
         }}
       >
         {documentType}
-        {settings.showBillType ? ` • ${sale.saleType === "retail" ? "RETAIL" : "WHOLESALE"}` : ""}
+        {settings.showBillType ? ` - ${sale.saleType === "retail" ? "RETAIL BILL" : "WHOLESALE BILL"}` : ""}
       </div>
 
-      {/* Metadata */}
-      <div style={{ fontSize: "10px", marginBottom: "5px" }}>
-        <div style={{ display: "flex", justifyContent: "space-between" }}>
-          <span>
-            <strong>Bill:</strong> {billNo}
-          </span>
-          <span>
-            {dateStr} {timeStr}
-          </span>
-        </div>
-        {sale.customerName?.trim() && (
-          <div style={{ marginTop: "2px" }}>
-            <strong>Cust:</strong> {sale.customerName}
-          </div>
-        )}
-        {sale.customerPhone?.trim() && (
-          <div>
-            <strong>Phone:</strong> {sale.customerPhone}
-          </div>
-        )}
-        {settings.showRecordedBy && (sale.recordedByName || sale.recordedByEmail) && (
-          <div>
-            <strong>By:</strong> {sale.recordedByName || sale.recordedByEmail}
-          </div>
-        )}
-      </div>
+      {/* Bill Metadata (clean aligned rows that never wrap awkwardly) */}
+      <table
+        style={{
+          width: "100%",
+          borderCollapse: "collapse",
+          fontSize: isPreview ? "10.5px" : "8.2pt",
+          marginBottom: "4px",
+          color: "#000000",
+        }}
+      >
+        <tbody>
+          <tr>
+            <td style={{ padding: "1px 0", fontWeight: 700, whiteSpace: "nowrap", width: "44px" }}>Bill No:</td>
+            <td style={{ padding: "1px 0", fontWeight: 700, textAlign: "right", whiteSpace: "nowrap" }}>{billNo}</td>
+          </tr>
+          <tr>
+            <td style={{ padding: "1px 0", fontWeight: 700, whiteSpace: "nowrap" }}>Date:</td>
+            <td style={{ padding: "1px 0", fontWeight: 600, textAlign: "right", whiteSpace: "nowrap" }}>
+              {dateStr} {timeStr}
+            </td>
+          </tr>
+          {sale.customerName?.trim() && (
+            <tr>
+              <td style={{ padding: "1px 0", fontWeight: 700, verticalAlign: "top", whiteSpace: "nowrap" }}>Cust:</td>
+              <td style={{ padding: "1px 0", fontWeight: 700, textAlign: "right", wordBreak: "break-word" }}>
+                {sale.customerName}
+              </td>
+            </tr>
+          )}
+          {sale.customerPhone?.trim() && (
+            <tr>
+              <td style={{ padding: "1px 0", fontWeight: 700, whiteSpace: "nowrap" }}>Phone:</td>
+              <td style={{ padding: "1px 0", fontWeight: 600, textAlign: "right", whiteSpace: "nowrap" }}>
+                {sale.customerPhone}
+              </td>
+            </tr>
+          )}
+          {settings.showRecordedBy && (sale.recordedByName || sale.recordedByEmail) && (
+            <tr>
+              <td style={{ padding: "1px 0", fontWeight: 700, whiteSpace: "nowrap" }}>By:</td>
+              <td style={{ padding: "1px 0", fontWeight: 600, textAlign: "right", wordBreak: "break-word" }}>
+                {sale.recordedByName || sale.recordedByEmail}
+              </td>
+            </tr>
+          )}
+        </tbody>
+      </table>
 
-      {/* Items Table */}
-      <div style={{ borderTop: "1px dashed #000000", borderBottom: "1px dashed #000000", padding: "3px 0" }}>
-        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "10px" }}>
+      {/* Items Table (fixed widths so columns stay razor-straight on 80mm thermal paper) */}
+      <div style={{ borderTop: "1pt solid #000000", borderBottom: "1pt solid #000000", padding: "3px 0" }}>
+        <table
+          style={{
+            width: "100%",
+            tableLayout: "fixed",
+            borderCollapse: "collapse",
+            fontSize: isPreview ? "10.5px" : "8.2pt",
+            color: "#000000",
+          }}
+        >
           <thead>
-            <tr style={{ borderBottom: "1px solid #000000" }}>
-              <th style={{ textAlign: "left", paddingBottom: "3px", fontWeight: 800 }}>Item</th>
-              <th style={{ textAlign: "right", paddingBottom: "3px", fontWeight: 800, width: "36px" }}>Qty</th>
-              <th style={{ textAlign: "right", paddingBottom: "3px", fontWeight: 800, width: "44px" }}>Rate</th>
-              <th style={{ textAlign: "right", paddingBottom: "3px", fontWeight: 800, width: "52px" }}>Amt</th>
+            <tr style={{ borderBottom: "1pt solid #000000" }}>
+              <th style={{ textAlign: "left", padding: "2px 2px 3px 0", fontWeight: 900, width: "45%" }}>
+                Item
+              </th>
+              <th style={{ textAlign: "right", padding: "2px 2px 3px 0", fontWeight: 900, width: "14%" }}>
+                Qty
+              </th>
+              <th style={{ textAlign: "right", padding: "2px 2px 3px 0", fontWeight: 900, width: "19%" }}>
+                Rate
+              </th>
+              <th style={{ textAlign: "right", padding: "2px 0 3px 0", fontWeight: 900, width: "22%" }}>
+                Amt
+              </th>
             </tr>
           </thead>
           <tbody>
             {sale.items.map((item, idx) => (
-              <tr key={`${item.productId || item.productNameSnapshot}-${idx}`}>
-                <td style={{ padding: "3px 2px 3px 0", verticalAlign: "top", wordBreak: "break-word" }}>
-                  {settings.showItemSerialNo ? `${idx + 1}. ` : ""}
-                  <span style={{ fontWeight: 600 }}>{item.productNameSnapshot}</span>
-                  <div style={{ fontSize: "8.5px", color: "#333333" }}>{item.soldUnit}</div>
-                </td>
+              <tr
+                key={`${item.productId || item.productNameSnapshot}-${idx}`}
+                className="bill-avoid-break"
+                style={{
+                  borderBottom: idx === sale.items.length - 1 ? "none" : "0.75pt dotted #000000",
+                }}
+              >
                 <td
                   style={{
-                    padding: "3px 2px",
-                    textAlign: "right",
+                    padding: "3.5px 3px 3.5px 0",
                     verticalAlign: "top",
-                    fontVariantNumeric: "tabular-nums",
+                    wordWrap: "break-word",
+                    overflowWrap: "break-word",
                   }}
                 >
-                  {Number.isInteger(item.quantitySold)
-                    ? item.quantitySold
-                    : item.quantitySold.toFixed(2)}
+                  <div style={{ fontWeight: 700, color: "#000000", lineHeight: 1.25 }}>
+                    {settings.showItemSerialNo ? `${idx + 1}. ` : ""}
+                    {item.productNameSnapshot}
+                  </div>
+                  <div style={{ fontSize: isPreview ? "9px" : "7.2pt", fontWeight: 600, color: "#000000" }}>
+                    ({item.soldUnit})
+                  </div>
                 </td>
                 <td
                   style={{
-                    padding: "3px 2px",
+                    padding: "3.5px 2px 3.5px 0",
                     textAlign: "right",
                     verticalAlign: "top",
+                    fontWeight: 700,
                     fontVariantNumeric: "tabular-nums",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {fmtQty(item.quantitySold)}
+                </td>
+                <td
+                  style={{
+                    padding: "3.5px 2px 3.5px 0",
+                    textAlign: "right",
+                    verticalAlign: "top",
+                    fontWeight: 600,
+                    fontVariantNumeric: "tabular-nums",
+                    whiteSpace: "nowrap",
                   }}
                 >
                   {item.pricePerUnitSold.toFixed(2)}
                 </td>
                 <td
                   style={{
-                    padding: "3px 0 3px 2px",
+                    padding: "3.5px 0",
                     textAlign: "right",
                     verticalAlign: "top",
-                    fontWeight: 700,
+                    fontWeight: 800,
                     fontVariantNumeric: "tabular-nums",
+                    whiteSpace: "nowrap",
                   }}
                 >
                   {item.total.toFixed(2)}
@@ -1019,42 +1094,44 @@ export function Thermal80mmReceiptTemplate({
         </table>
       </div>
 
-      {/* Item count row */}
+      {/* Item count summary */}
       <div
         style={{
           display: "flex",
           justifyContent: "space-between",
-          fontSize: "9.5px",
+          fontSize: isPreview ? "10px" : "8pt",
+          fontWeight: 700,
           padding: "3px 0",
-          borderBottom: "1px dashed #000000",
+          borderBottom: "1pt dashed #000000",
+          color: "#000000",
         }}
       >
-        <span>Items: {sale.items.length}</span>
-        <span>Total Qty: {Number.isInteger(totalQty) ? totalQty : totalQty.toFixed(2)}</span>
+        <span>Total Items: {sale.items.length}</span>
+        <span>Total Qty: {fmtQty(totalQty)}</span>
       </div>
 
-      {/* Totals */}
-      <div style={{ paddingTop: "4px", fontSize: "10.5px" }}>
-        <div style={{ display: "flex", justifyContent: "space-between", padding: "1px 0" }}>
-          <span>Subtotal:</span>
-          <span style={{ fontVariantNumeric: "tabular-nums" }}>Rs. {itemsSubtotal.toFixed(2)}</span>
+      {/* Totals Block */}
+      <div className="bill-avoid-break" style={{ paddingTop: "4px", fontSize: isPreview ? "11px" : "8.8pt", color: "#000000" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", padding: "1.5px 0", fontWeight: 600 }}>
+          <span>Subtotal</span>
+          <span style={{ fontVariantNumeric: "tabular-nums", fontWeight: 700 }}>Rs. {itemsSubtotal.toFixed(2)}</span>
         </div>
         {sale.discountAmount !== undefined && sale.discountAmount > 0 && (
-          <div style={{ display: "flex", justifyContent: "space-between", padding: "1px 0" }}>
-            <span>Discount:</span>
-            <span style={{ fontVariantNumeric: "tabular-nums" }}>-Rs. {sale.discountAmount.toFixed(2)}</span>
+          <div style={{ display: "flex", justifyContent: "space-between", padding: "1.5px 0", fontWeight: 600 }}>
+            <span>Discount</span>
+            <span style={{ fontVariantNumeric: "tabular-nums", fontWeight: 700 }}>-Rs. {sale.discountAmount.toFixed(2)}</span>
           </div>
         )}
         {sale.packagingCharges !== undefined && sale.packagingCharges > 0 && (
-          <div style={{ display: "flex", justifyContent: "space-between", padding: "1px 0" }}>
-            <span>Packaging:</span>
-            <span style={{ fontVariantNumeric: "tabular-nums" }}>Rs. {sale.packagingCharges.toFixed(2)}</span>
+          <div style={{ display: "flex", justifyContent: "space-between", padding: "1.5px 0", fontWeight: 600 }}>
+            <span>Packaging</span>
+            <span style={{ fontVariantNumeric: "tabular-nums", fontWeight: 700 }}>Rs. {sale.packagingCharges.toFixed(2)}</span>
           </div>
         )}
         {sale.transportCharges !== undefined && sale.transportCharges > 0 && (
-          <div style={{ display: "flex", justifyContent: "space-between", padding: "1px 0" }}>
-            <span>Transport:</span>
-            <span style={{ fontVariantNumeric: "tabular-nums" }}>Rs. {sale.transportCharges.toFixed(2)}</span>
+          <div style={{ display: "flex", justifyContent: "space-between", padding: "1.5px 0", fontWeight: 600 }}>
+            <span>Transport</span>
+            <span style={{ fontVariantNumeric: "tabular-nums", fontWeight: 700 }}>Rs. {sale.transportCharges.toFixed(2)}</span>
           </div>
         )}
 
@@ -1062,28 +1139,30 @@ export function Thermal80mmReceiptTemplate({
           style={{
             display: "flex",
             justifyContent: "space-between",
+            alignItems: "center",
             fontWeight: 900,
-            fontSize: "13px",
-            borderTop: "1.5px solid #000000",
-            borderBottom: "1.5px solid #000000",
-            padding: "4px 0",
+            fontSize: isPreview ? "14.5px" : "11.8pt",
+            borderTop: "1.5pt solid #000000",
+            borderBottom: "1.5pt solid #000000",
+            padding: "4.5px 0",
             marginTop: "4px",
+            color: "#000000",
           }}
         >
-          <span>TOTAL:</span>
+          <span>NET TOTAL</span>
           <span style={{ fontVariantNumeric: "tabular-nums" }}>Rs. {sale.totalAmount.toFixed(2)}</span>
         </div>
 
         {settings.showPaymentDetails && documentType === "Invoice" && (
-          <div style={{ marginTop: "4px", fontSize: "10.5px" }}>
-            <div style={{ display: "flex", justifyContent: "space-between" }}>
-              <span>Paid ({paymentMethod}):</span>
+          <div style={{ marginTop: "4px", fontSize: isPreview ? "10.5px" : "8.5pt" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", padding: "1px 0", fontWeight: 600 }}>
+              <span>Paid ({paymentMethod})</span>
               <span style={{ fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>
                 Rs. {sale.totalPaidAmount.toFixed(2)}
               </span>
             </div>
-            <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 800 }}>
-              <span>Due Balance:</span>
+            <div style={{ display: "flex", justifyContent: "space-between", padding: "1px 0", fontWeight: 900 }}>
+              <span>Balance Due</span>
               <span style={{ fontVariantNumeric: "tabular-nums" }}>
                 Rs. {sale.totalAmountDue.toFixed(2)}
               </span>
@@ -1095,24 +1174,27 @@ export function Thermal80mmReceiptTemplate({
       {/* Optional Notes */}
       {settings.showNotes && sale.notes?.trim() && (
         <div
+          className="bill-avoid-break"
           style={{
             marginTop: "6px",
             paddingTop: "4px",
-            borderTop: "1px dashed #000000",
-            fontSize: "9.5px",
+            borderTop: "1pt dashed #000000",
+            fontSize: isPreview ? "10px" : "8pt",
+            fontWeight: 600,
+            color: "#000000",
           }}
         >
           <strong>Note:</strong> {sale.notes}
         </div>
       )}
 
-      {/* Optional QR Code */}
+      {/* Optional QR Code (larger, pure black-on-white for reliable 203-DPI scanning) */}
       {settings.showQrCode && qrValue && (
-        <div style={{ textAlign: "center", marginTop: "8px" }}>
-          <div style={{ display: "inline-block", padding: "3px", backgroundColor: "#ffffff" }}>
-            <QRCodeSVG value={qrValue} size={74} level="M" />
+        <div className="bill-avoid-break" style={{ textAlign: "center", marginTop: "8px" }}>
+          <div style={{ display: "inline-block", padding: "4px", backgroundColor: "#ffffff" }}>
+            <QRCodeSVG value={qrValue} size={isPreview ? 88 : 96} level="M" fgColor="#000000" bgColor="#ffffff" />
           </div>
-          <div style={{ fontSize: "8.5px", marginTop: "2px", fontWeight: 600 }}>
+          <div style={{ fontSize: isPreview ? "10px" : "7.8pt", marginTop: "2px", fontWeight: 700, color: "#000000" }}>
             {settings.showUpiOnBill && upiUri ? `UPI: ${settings.upiId}` : "Scan for digital bill"}
           </div>
         </div>
@@ -1120,23 +1202,27 @@ export function Thermal80mmReceiptTemplate({
 
       {/* Footer */}
       <div
+        className="bill-avoid-break"
         style={{
           marginTop: "8px",
           paddingTop: "5px",
-          borderTop: "1px dashed #000000",
+          borderTop: "1pt dashed #000000",
           textAlign: "center",
-          fontSize: "9.5px",
+          fontSize: isPreview ? "10.5px" : "8.2pt",
+          color: "#000000",
         }}
       >
-        <div style={{ fontWeight: 700 }}>
+        <div style={{ fontWeight: 800 }}>
           {settings.footerNote || "Thank you for your business!"}
         </div>
         {settings.showTerms && settings.termsAndConditions.length > 0 && (
-          <div style={{ fontSize: "8px", marginTop: "3px", color: "#333333" }}>
+          <div style={{ fontSize: isPreview ? "9px" : "7.2pt", fontWeight: 600, marginTop: "3px", color: "#000000" }}>
             {settings.termsAndConditions[0]}
           </div>
         )}
-        <div style={{ marginTop: "6px", letterSpacing: "0.2em", fontSize: "9px" }}>* * *</div>
+        <div style={{ marginTop: "6px", letterSpacing: "0.25em", fontSize: isPreview ? "10px" : "8pt", fontWeight: 700 }}>
+          * * *
+        </div>
       </div>
     </div>
   );

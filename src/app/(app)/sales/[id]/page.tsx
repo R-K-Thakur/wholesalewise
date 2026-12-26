@@ -1311,6 +1311,18 @@ export default function SaleDetailPage() {
 
         <Button
           type="button"
+          variant="outline"
+          size="sm"
+          onClick={handleDownloadThermalReceipt}
+          disabled={isProcessingThermalPdf || isUpdatingStatus}
+          className="h-9 gap-1.5"
+        >
+          {isProcessingThermalPdf ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+          Download Thermal
+        </Button>
+
+        <Button
+          type="button"
           variant="secondary"
           size="sm"
           onClick={handleGenerateA4ThermalLayout}
@@ -1699,16 +1711,28 @@ export default function SaleDetailPage() {
         <DialogContent className="max-w-sm sm:max-w-md h-[85vh] flex flex-col p-0">
           <DialogHeader className="p-4 border-b flex flex-row items-center justify-between space-y-0 pr-12">
             <DialogTitle>Thermal 80mm Preview</DialogTitle>
-            <Button
-              size="sm"
-              onClick={() => {
-                setIsThermalPreviewModalOpen(false);
-                handleDirectPrint('thermal80');
-              }}
-              className="gap-1.5"
-            >
-              <Printer className="h-4 w-4" /> Print Thermal
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={handleDownloadThermalReceipt}
+                disabled={isProcessingThermalPdf}
+                className="gap-1.5"
+              >
+                {isProcessingThermalPdf ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                Download
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => {
+                  setIsThermalPreviewModalOpen(false);
+                  handleDirectPrint('thermal80');
+                }}
+                className="gap-1.5"
+              >
+                <Printer className="h-4 w-4" /> Print Thermal
+              </Button>
+            </div>
           </DialogHeader>
           <div className="flex-1 p-4 overflow-y-auto bg-muted/50 flex justify-center items-start">
             <Thermal80mmReceiptTemplate
