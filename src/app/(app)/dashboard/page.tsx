@@ -6,6 +6,7 @@ import { Package, PlusCircle, Search, TrendingUp, History, PackagePlus, IndianRu
 import { getProductsAction, getPurchasesAction } from "../products/actions";
 import { getSalesAction } from "../sales/actions";
 import { getCustomersAction } from "../customers/actions";
+import { getInvoiceSettingsAction } from "../admin/actions";
 import type { Product, Purchase, Sale, ActivityItem, Customer } from "@/lib/types";
 import { LowStockWidget } from "./low-stock-widget";
 import { getSession, type SessionData } from "@/app/login/actions";
@@ -13,19 +14,31 @@ import { DashboardProductSearchWidget } from "./dashboard-product-search-widget"
 import { SalesTrendChart } from "./sales-trend-chart";
 import { PurchaseHistoryChart } from "./purchase-history-chart";
 import { RecentActivityWidget } from "./recent-activity-widget";
-import { PendingPurchasePriceWidget } from "./pending-purchase-price-widget"; // New Import
+import { PendingPurchasePriceWidget } from "./pending-purchase-price-widget";
+import { PrintLastBillButton } from "./print-last-bill-button";
 
 
 export default async function DashboardPage() {
   const userSession: SessionData | null = await getSession();
   const userRole = userSession?.role || 'staff';
 
-  const [products, sales, purchases, customers] = await Promise.all([
+  const [products, sales, purchases, customers, invoiceSettings] = await Promise.all([
     getProductsAction(),
     getSalesAction(),
     getPurchasesAction(),
     getCustomersAction(),
+    getInvoiceSettingsAction(),
   ]);
+
+  // Identify the most recently created bill for one-tap printing
+  let lastSale: Sale | null = null;
+  if (sales.length > 0) {
+    lastSale = sales.reduce((latest, current) => {
+      const latestTime = new Date(latest.createdAt || latest.saleDate).getTime() || 0;
+      const currentTime = new Date(current.createdAt || current.saleDate).getTime() || 0;
+      return currentTime > latestTime ? current : latest;
+    }, sales[0]);
+  }
 
   let totalRevenue = 0;
   for (let i = 0; i < sales.length; i++) {
@@ -98,8 +111,62 @@ export default async function DashboardPage() {
 
 
   return (
-    <div className="flex flex-col gap-6">
-      <h1 className="text-2xl sm:text-3xl font-bold tracking-tight font-headline">Dashboard Overview</h1>
+    <div className="flex flex-col gap-5">
+      {/* Compact Header + Minimal Top Action Bar */}
+      <div className="flex flex-col gap-3">
+        <div className="flex items-center justify-between gap-2">
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight font-headline">Dashboard</h1>
+          {lastSale && (
+            <Link
+              href={`/sales/${lastSale.id}`}
+              className="text-xs text-muted-foreground hover:text-foreground transition-colors truncate"
+            >
+              Last bill: <span className="font-semibold text-foreground">Rs. {lastSale.totalAmount.toFixed(2)}</span>
+              {lastSale.customerName ? ` • ${lastSale.customerName}` : ""}
+            </Link>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 pb-1 border-b border-border/60">
+          <Button asChild size="sm" className="h-8 gap-1.5 text-xs font-semibold px-3 shrink-0">
+            <Link href="/sales/new">
+              <IndianRupee className="h-3.5 w-3.5" />
+              Record Sale
+            </Link>
+          </Button>
+          <PrintLastBillButton lastSale={lastSale} settings={invoiceSettings} />
+          <Button asChild variant="outline" size="sm" className="h-8 gap-1.5 text-xs font-medium px-3 shrink-0">
+            <Link href="/purchases/new">
+              <Truck className="h-3.5 w-3.5" />
+              Inward Stock
+            </Link>
+          </Button>
+          <Button asChild variant="outline" size="sm" className="h-8 gap-1.5 text-xs font-medium px-3 shrink-0">
+            <Link href="/sales/returns/new">
+              <RotateCcw className="h-3.5 w-3.5" />
+              Process Return
+            </Link>
+          </Button>
+          <Button asChild variant="outline" size="sm" className="h-8 gap-1.5 text-xs font-medium px-3 shrink-0">
+            <Link href="/products/adjustments">
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              Adjust Stock / Waste
+            </Link>
+          </Button>
+          <Button asChild variant="outline" size="sm" className="h-8 gap-1.5 text-xs font-medium px-3 shrink-0">
+            <Link href="/products/new">
+              <PlusCircle className="h-3.5 w-3.5" />
+              Add Product
+            </Link>
+          </Button>
+          <Button asChild variant="outline" size="sm" className="h-8 gap-1.5 text-xs font-medium px-3 shrink-0">
+            <Link href="/customers">
+              <Users className="h-3.5 w-3.5" />
+              Customers &amp; Dues
+            </Link>
+          </Button>
+        </div>
+      </div>
 
       {userRole === 'owner' && (
          <PendingPurchasePriceWidget products={products} />
@@ -161,51 +228,6 @@ export default async function DashboardPage() {
       </div>
 
       <DashboardProductSearchWidget products={products} />
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Quick Actions</CardTitle>
-          <CardDescription>Perform common tasks quickly.</CardDescription>
-        </CardHeader>
-        <CardContent className="flex flex-wrap gap-3">
-          <Button asChild className="w-full sm:w-auto">
-            <Link href="/sales/new">
-              <IndianRupee className="mr-2 h-4 w-4" />
-              Record Sale
-            </Link>
-          </Button>
-          <Button asChild variant="outline" className="w-full sm:w-auto">
-            <Link href="/sales/returns/new">
-              <RotateCcw className="mr-2 h-4 w-4 text-primary" />
-              Process Return
-            </Link>
-          </Button>
-          <Button asChild className="w-full sm:w-auto">
-            <Link href="/purchases/new">
-              <Truck className="mr-2 h-4 w-4" />
-              Inward Stock (Purchase)
-            </Link>
-          </Button>
-          <Button asChild variant="outline" className="w-full sm:w-auto">
-            <Link href="/products/adjustments">
-              <SlidersHorizontal className="mr-2 h-4 w-4" />
-              Adjust Stock / Waste
-            </Link>
-          </Button>
-          <Button asChild variant="outline" className="w-full sm:w-auto">
-            <Link href="/products/new">
-              <PlusCircle className="mr-2 h-4 w-4" />
-              Add Product
-            </Link>
-          </Button>
-          <Button asChild variant="outline" className="w-full sm:w-auto">
-            <Link href="/customers">
-              <Users className="mr-2 h-4 w-4" />
-              Customers & Dues
-            </Link>
-          </Button>
-        </CardContent>
-      </Card>
 
       {userRole !== 'staff' && (
         <div className="grid gap-4 md:grid-cols-2">
