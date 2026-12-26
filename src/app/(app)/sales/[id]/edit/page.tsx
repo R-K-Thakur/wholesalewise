@@ -2,7 +2,7 @@
 "use client";
 
 import * as React from "react";
-import { useForm, useFieldArray } from "react-hook-form";
+import { useForm, useFieldArray, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import Link from "next/link";
 import { useRouter, useParams } from "next/navigation";
@@ -88,24 +88,24 @@ function EditSaleForm({ allProducts, onProductAdded, currentUserRole, existingSa
     name: "items",
   });
 
-  const currentWatchedItems = form.watch("items");
-  const watchedPackagingCharges = form.watch("packagingCharges");
-  const watchedTransportCharges = form.watch("transportCharges");
-  const watchedAmountPaid = form.watch("amountPaid");
+  const currentWatchedItems = useWatch({ control: form.control, name: "items" }) || [];
+  const watchedPackagingCharges = useWatch({ control: form.control, name: "packagingCharges" });
+  const watchedTransportCharges = useWatch({ control: form.control, name: "transportCharges" });
+  const watchedAmountPaid = useWatch({ control: form.control, name: "amountPaid" });
 
-  const itemsTotal = React.useMemo(() => {
-    return (currentWatchedItems || []).reduce((sum, item) => {
-      const quantity = Number(item?.quantitySold) || 0;
-      const price = Number(item?.pricePerUnitSold) || 0;
-      return sum + (quantity * price);
-    }, 0);
-  }, [JSON.stringify(currentWatchedItems)]);
+  const itemsTotal = parseFloat(
+    currentWatchedItems
+      .reduce((sum, item) => {
+        const quantity = Number(item?.quantitySold) || 0;
+        const price = Number(item?.pricePerUnitSold) || 0;
+        return sum + quantity * price;
+      }, 0)
+      .toFixed(2)
+  );
 
-  const grandTotal = React.useMemo(() => {
-    const packaging = Number(watchedPackagingCharges) || 0;
-    const transport = Number(watchedTransportCharges) || 0;
-    return parseFloat((itemsTotal + packaging + transport).toFixed(2));
-  }, [itemsTotal, watchedPackagingCharges, watchedTransportCharges]);
+  const grandTotal = parseFloat(
+    (itemsTotal + (Number(watchedPackagingCharges) || 0) + (Number(watchedTransportCharges) || 0)).toFixed(2)
+  );
 
   const amountPaidDisplay = Number(watchedAmountPaid) || 0;
   const amountDue = parseFloat((grandTotal - amountPaidDisplay).toFixed(2));

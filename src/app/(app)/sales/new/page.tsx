@@ -2,7 +2,7 @@
 "use client";
 
 import * as React from "react";
-import { useForm, useFieldArray, Controller } from "react-hook-form";
+import { useForm, useFieldArray, Controller, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -105,40 +105,40 @@ function SaleForm({ allProducts, allCustomers, onProductAdded, currentUserRole }
     name: "items",
   });
 
-  const currentWatchedItems = form.watch("items");
-  const watchedSaleType = form.watch("saleType") || 'wholesale';
-  const watchedPackagingCharges = form.watch("packagingCharges");
-  const watchedTransportCharges = form.watch("transportCharges");
-  const watchedDiscountType = form.watch("discountType") || "fixed";
-  const watchedDiscountValue = form.watch("discountValue") || 0;
-  const watchedAmountPaid = form.watch("amountPaid");
+  // useWatch ensures deep nested changes (qty/rate/unit/product) always trigger live total updates
+  const currentWatchedItems = useWatch({ control: form.control, name: "items" }) || [];
+  const watchedSaleType = useWatch({ control: form.control, name: "saleType" }) || 'wholesale';
+  const watchedPackagingCharges = useWatch({ control: form.control, name: "packagingCharges" });
+  const watchedTransportCharges = useWatch({ control: form.control, name: "transportCharges" });
+  const watchedDiscountType = useWatch({ control: form.control, name: "discountType" }) || "fixed";
+  const watchedDiscountValue = useWatch({ control: form.control, name: "discountValue" }) || 0;
+  const watchedAmountPaid = useWatch({ control: form.control, name: "amountPaid" });
 
-  const itemsTotal = React.useMemo(() => {
-    return (currentWatchedItems || []).reduce((sum, item) => {
-      const quantity = Number(item?.quantitySold) || 0;
-      const price = Number(item?.pricePerUnitSold) || 0;
-      return sum + (quantity * price);
-    }, 0);
-  }, [currentWatchedItems]);
+  // Compute totals directly (no stale array-reference memoization)
+  const itemsTotal = parseFloat(
+    currentWatchedItems
+      .reduce((sum, item) => {
+        const quantity = Number(item?.quantitySold) || 0;
+        const price = Number(item?.pricePerUnitSold) || 0;
+        return sum + quantity * price;
+      }, 0)
+      .toFixed(2)
+  );
 
-  const discountAmount = React.useMemo(() => {
+  const discountAmount = (() => {
     if (watchedSaleType === 'wholesale') return 0;
     const val = Number(watchedDiscountValue) || 0;
     if (val <= 0) return 0;
-    let disc = 0;
-    if (watchedDiscountType === "percentage") {
-      disc = (itemsTotal * val) / 100;
-    } else {
-      disc = val;
-    }
+    const disc = watchedDiscountType === "percentage" ? (itemsTotal * val) / 100 : val;
     return parseFloat(Math.min(itemsTotal, disc).toFixed(2));
-  }, [itemsTotal, watchedDiscountType, watchedDiscountValue, watchedSaleType]);
+  })();
 
-  const grandTotal = React.useMemo(() => {
-    const packaging = Number(watchedPackagingCharges) || 0;
-    const transport = Number(watchedTransportCharges) || 0;
-    return parseFloat(Math.max(0, itemsTotal - discountAmount + packaging + transport).toFixed(2));
-  }, [itemsTotal, discountAmount, watchedPackagingCharges, watchedTransportCharges]);
+  const grandTotal = parseFloat(
+    Math.max(
+      0,
+      itemsTotal - discountAmount + (Number(watchedPackagingCharges) || 0) + (Number(watchedTransportCharges) || 0)
+    ).toFixed(2)
+  );
 
   React.useEffect(() => {
     const amountPaidFieldState = form.getFieldState("amountPaid");
@@ -327,10 +327,16 @@ function SaleForm({ allProducts, allCustomers, onProductAdded, currentUserRole }
       });
     } else {
       if (currentItems.length === 1 && !currentItems[0].productId && !itemSearchTexts[0]) {
-        form.setValue(`items.0.productId`, product.id, { shouldDirty: true });
-        form.setValue(`items.0.soldUnit`, product.baseUnit, { shouldDirty: true });
-        form.setValue(`items.0.pricePerUnitSold`, basePrice, { shouldDirty: true, shouldValidate: true });
-        form.setValue("items.0.quantitySold", 1, { shouldDirty: true, shouldValidate: true });
+        form.setValue(
+          `items.0`,
+          {
+            productId: product.id,
+            soldUnit: product.baseUnit,
+            pricePerUnitSold: basePrice,
+            quantitySold: 1,
+          },
+          { shouldDirty: true, shouldValidate: true }
+        );
         setItemSearchTexts([product.name]);
       } else {
         append({

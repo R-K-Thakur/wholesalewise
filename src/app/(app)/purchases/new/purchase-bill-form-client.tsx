@@ -1,7 +1,7 @@
 'use client';
 
 import * as React from 'react';
-import { useForm, useFieldArray } from 'react-hook-form';
+import { useForm, useFieldArray, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -91,17 +91,15 @@ export function PurchaseBillFormClient({
     name: 'items',
   });
 
-  const watchedItems = form.watch('items');
-  const watchedAmountPaid = form.watch('amountPaid');
+  const watchedItems = useWatch({ control: form.control, name: 'items' }) || [];
+  const watchedAmountPaid = useWatch({ control: form.control, name: 'amountPaid' });
 
-  // Compute total bill amount
-  const billTotal = React.useMemo(() => {
-    return (watchedItems || []).reduce((sum, item) => {
-      const qty = Number(item?.quantityPurchased) || 0;
-      const price = Number(item?.purchasePricePerUnit) || 0;
-      return sum + qty * price;
-    }, 0);
-  }, [watchedItems]);
+  // Compute total bill amount directly (no stale array-reference memoization)
+  const billTotal = watchedItems.reduce((sum, item) => {
+    const qty = Number(item?.quantityPurchased) || 0;
+    const price = Number(item?.purchasePricePerUnit) || 0;
+    return sum + qty * price;
+  }, 0);
 
   const roundedTotal = parseFloat(billTotal.toFixed(2));
 
