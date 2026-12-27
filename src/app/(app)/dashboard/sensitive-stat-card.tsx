@@ -72,28 +72,21 @@ export function SensitiveStatCard({
             >
               {isVisible ? `Rs. ${formattedAmount}` : "Rs. ••••••"}
             </div>
-            {subtitle && (
+            {isVisible && subtitle && (
               <p className="text-xs text-muted-foreground mt-1">
-                {isVisible ? subtitle : "Hidden • Click eye to view"}
+                {subtitle}
               </p>
             )}
           </Link>
         ) : (
-          <>
-            <div
-              className={cn(
-                "text-2xl font-bold tracking-tight select-none",
-                isDues ? "text-destructive" : "text-foreground"
-              )}
-            >
-              {isVisible ? `Rs. ${formattedAmount}` : "Rs. ••••••"}
-            </div>
-            {!isVisible && (
-              <p className="text-xs text-muted-foreground mt-1">
-                Hidden • Click eye to view
-              </p>
+          <div
+            className={cn(
+              "text-2xl font-bold tracking-tight select-none",
+              isDues ? "text-destructive" : "text-foreground"
             )}
-          </>
+          >
+            {isVisible ? `Rs. ${formattedAmount}` : "Rs. ••••••"}
+          </div>
         )}
       </CardContent>
     </Card>
