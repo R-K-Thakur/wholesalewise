@@ -380,3 +380,25 @@ export interface InvoiceSettings {
   updatedAt?: string;
 }
 
+// ==================== Dashboard Alerts & Staff Requests ====================
+export type AppAlertType =
+  | 'product_change_request'
+  | 'sale_edit_request'
+  | 'purchase_price_pending'
+  | 'low_stock'
+  | 'system';
+
+export interface AppAlert {
+  id: string;
+  type: AppAlertType;
+  title: string;
+  message: string;
+  link?: string;
+  targetId?: string;
+  status: 'open' | 'resolved';
+  requestedByName?: string;
+  requestedByEmail?: string;
+  createdAt: string;
+  resolvedAt?: string;
+}
+

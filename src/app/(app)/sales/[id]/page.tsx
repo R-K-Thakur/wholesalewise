@@ -13,10 +13,11 @@ import {
   DialogFooter,
   DialogDescription
 } from "@/components/ui/dialog";
-import { ArrowLeft, Printer, Eye, Loader2, Edit, PlusCircle, UserCircle, Pencil, FileText, RotateCcw, Receipt, Download, Settings2 } from 'lucide-react';
+import { ArrowLeft, Printer, Eye, Loader2, Edit, PlusCircle, UserCircle, Pencil, FileText, RotateCcw, Receipt, Download, Settings2, MessageSquarePlus } from 'lucide-react';
 import { getSaleByIdAction, updateSalePaymentStatusAction, recordAdditionalPaymentAction, type UpdateSaleStatusPayload, updateSaleCustomerNameAction } from '../actions';
 import { getSaleReturnsForSaleAction } from '../returns/actions';
 import { getInvoiceSettingsAction } from '@/app/(app)/admin/actions';
+import { createAppAlertAction } from '@/app/(app)/dashboard/alerts-actions';
 import type { Sale, PaymentTransaction, RecordAdditionalPaymentPayload, SaleReturn, InvoiceSettings, BillPrintMode } from '@/lib/types';
 import { DEFAULT_INVOICE_SETTINGS, formatAmountInWords, formatBillNumber, hexToRgb, resolveInvoiceSettings } from '@/lib/invoice-settings';
 import { WholesaleA4BillTemplate, Thermal80mmReceiptTemplate, triggerDirectPrint } from '@/components/billing/bill-print-templates';
@@ -32,6 +33,7 @@ import { cn } from "@/lib/utils";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { format } from 'date-fns';
 import { QRCodeSVG } from 'qrcode.react';
@@ -144,6 +146,10 @@ export default function SaleDetailPage() {
   const [isEditCustomerNameDialogOpen, setIsEditCustomerNameDialogOpen] = useState(false);
   const [editingCustomerName, setEditingCustomerName] = useState("");
   const [isSubmittingCustomerName, setIsSubmittingCustomerName] = useState(false);
+
+  const [isRequestEditDialogOpen, setIsRequestEditDialogOpen] = useState(false);
+  const [editRequestReason, setEditRequestReason] = useState("");
+  const [isSubmittingEditRequest, setIsSubmittingEditRequest] = useState(false);
 
   const [returnsHistory, setReturnsHistory] = useState<SaleReturn[]>([]);
 
@@ -1213,6 +1219,41 @@ export default function SaleDetailPage() {
     setIsSubmittingCustomerName(false);
   };
 
+  const handleRequestEditSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!sale) return;
+    const reason = editRequestReason.trim();
+    if (!reason) {
+      toast({ title: "Reason Required", description: "Please describe what needs to be changed on this bill.", variant: "destructive" });
+      return;
+    }
+
+    setIsSubmittingEditRequest(true);
+    try {
+      const billNo = formatBillNumber(sale.id, invoiceSettings.invoicePrefix);
+      const result = await createAppAlertAction({
+        type: 'sale_edit_request',
+        title: `Bill Edit Request: ${billNo}`,
+        message: `${reason} (Customer: ${sale.customerName || 'Walk-in'}, Total: Rs. ${sale.totalAmount.toFixed(2)})`,
+        link: `/sales/${sale.id}`,
+        targetId: sale.id,
+      });
+
+      if (result.success) {
+        toast({ title: "Request Sent", description: "Owner has been notified via Dashboard Alerts." });
+        setEditRequestReason("");
+        setIsRequestEditDialogOpen(false);
+      } else {
+        toast({ title: "Error", description: result.message, variant: "destructive" });
+      }
+    } catch (error) {
+      console.error("Failed to send bill edit request:", error);
+      toast({ title: "Error", description: "Could not send edit request. Please try again.", variant: "destructive" });
+    } finally {
+      setIsSubmittingEditRequest(false);
+    }
+  };
+
 
   return (
     <div className="flex flex-col gap-6">
@@ -1240,6 +1281,59 @@ export default function SaleDetailPage() {
                 <Edit className="mr-2 h-4 w-4" /> Edit Sale
               </Link>
             </Button>
+          )}
+          {session?.role === 'staff' && (
+            <Dialog open={isRequestEditDialogOpen} onOpenChange={setIsRequestEditDialogOpen}>
+              <DialogTrigger asChild>
+                <Button variant="secondary" className="flex-grow sm:flex-grow-0">
+                  <MessageSquarePlus className="mr-2 h-4 w-4" /> Request Edit
+                </Button>
+              </DialogTrigger>
+              <DialogContent className="sm:max-w-md">
+                <DialogHeader>
+                  <DialogTitle>Request Bill Edit</DialogTitle>
+                  <DialogDescription>
+                    Send an alert to the owner asking to update bill{' '}
+                    <span className="font-mono font-semibold">
+                      {formatBillNumber(sale.id, invoiceSettings.invoicePrefix)}
+                    </span>
+                    .
+                  </DialogDescription>
+                </DialogHeader>
+                <form onSubmit={handleRequestEditSubmit} className="space-y-4">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="editRequestReason">What needs to be changed?</Label>
+                    <Textarea
+                      id="editRequestReason"
+                      value={editRequestReason}
+                      onChange={(e) => setEditRequestReason(e.target.value)}
+                      placeholder="e.g., Wrong quantity entered for Sugar (should be 5 instead of 8), or wrong customer name."
+                      rows={4}
+                      maxLength={500}
+                      required
+                      disabled={isSubmittingEditRequest}
+                    />
+                  </div>
+                  <DialogFooter>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => setIsRequestEditDialogOpen(false)}
+                      disabled={isSubmittingEditRequest}
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      type="submit"
+                      disabled={isSubmittingEditRequest || !editRequestReason.trim()}
+                    >
+                      {isSubmittingEditRequest ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <MessageSquarePlus className="mr-2 h-4 w-4" />}
+                      Send Request
+                    </Button>
+                  </DialogFooter>
+                </form>
+              </DialogContent>
+            </Dialog>
           )}
         </div>
       </div>

@@ -7,6 +7,7 @@ import { getProductsAction, getPurchasesAction } from "../products/actions";
 import { getSalesAction } from "../sales/actions";
 import { getCustomersAction } from "../customers/actions";
 import { getInvoiceSettingsAction } from "../admin/actions";
+import { getAppAlertsAction } from "./alerts-actions";
 import type { Product, Purchase, Sale, ActivityItem, Customer } from "@/lib/types";
 import { LowStockWidget } from "./low-stock-widget";
 import { getSession, type SessionData } from "@/app/login/actions";
@@ -14,21 +15,22 @@ import { DashboardProductSearchWidget } from "./dashboard-product-search-widget"
 import { SalesTrendChart } from "./sales-trend-chart";
 import { PurchaseHistoryChart } from "./purchase-history-chart";
 import { RecentActivityWidget } from "./recent-activity-widget";
-import { PendingPurchasePriceWidget } from "./pending-purchase-price-widget";
 import { PrintLastBillButton } from "./print-last-bill-button";
 import { SensitiveStatCard } from "./sensitive-stat-card";
+import { DashboardAlertsBell } from "./dashboard-alerts-bell";
 
 
 export default async function DashboardPage() {
   const userSession: SessionData | null = await getSession();
   const userRole = userSession?.role || 'staff';
 
-  const [products, sales, purchases, customers, invoiceSettings] = await Promise.all([
+  const [products, sales, purchases, customers, invoiceSettings, appAlerts] = await Promise.all([
     getProductsAction(),
     getSalesAction(),
     getPurchasesAction(),
     getCustomersAction(),
     getInvoiceSettingsAction(),
+    getAppAlertsAction(),
   ]);
 
   // Identify the most recently created bill for one-tap printing
@@ -116,7 +118,14 @@ export default async function DashboardPage() {
       {/* Compact Header + Minimal Top Action Bar */}
       <div className="flex flex-col gap-3">
         <div className="flex items-center justify-between gap-2">
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight font-headline">Dashboard</h1>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight font-headline">Dashboard</h1>
+            <DashboardAlertsBell
+              products={products}
+              initialAlerts={appAlerts}
+              userRole={userRole}
+            />
+          </div>
           {lastSale && (
             <Link
               href={`/sales/${lastSale.id}`}
@@ -168,10 +177,6 @@ export default async function DashboardPage() {
           </Button>
         </div>
       </div>
-
-      {userRole === 'owner' && (
-         <PendingPurchasePriceWidget products={products} />
-      )}
 
       <div className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-5">
         {userRole !== 'staff' && (
