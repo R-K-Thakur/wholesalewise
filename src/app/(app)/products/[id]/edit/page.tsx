@@ -36,6 +36,16 @@ export default function EditProductPage() {
   const [productNotFound, setProductNotFound] = React.useState(false);
   const [productName, setProductName] = React.useState("Product");
   const [productDetails, setProductDetails] = React.useState<Product | null>(null);
+  const [backToProductsUrl, setBackToProductsUrl] = React.useState("/products");
+
+  React.useEffect(() => {
+    if (typeof window !== "undefined") {
+      const pageParam = parseInt(new URLSearchParams(window.location.search).get("page") || "1", 10);
+      if (Number.isFinite(pageParam) && pageParam > 1) {
+        setBackToProductsUrl(`/products?page=${pageParam}`);
+      }
+    }
+  }, []);
 
 
   const form = useForm<ValidatedProductFormData>({
@@ -180,7 +190,8 @@ export default function EditProductPage() {
           title: "Success!",
           description: result.message,
         });
-        router.push('/products');
+        router.push(backToProductsUrl);
+        router.refresh();
       } else {
         toast({
           title: "Error",
@@ -217,7 +228,7 @@ export default function EditProductPage() {
       <div className="flex flex-col items-center justify-center h-full">
         <p className="text-xl text-muted-foreground">Product not found.</p>
         <Button variant="outline" asChild className="mt-4">
-          <Link href="/products">
+          <Link href={backToProductsUrl}>
             <ArrowLeft className="mr-2 h-4 w-4" /> Back to Products
           </Link>
         </Button>
@@ -229,7 +240,7 @@ export default function EditProductPage() {
     <div className="flex flex-col gap-6">
       <div className="flex items-center gap-4">
         <Button variant="outline" size="icon" asChild>
-          <Link href="/products">
+          <Link href={backToProductsUrl}>
             <ArrowLeft className="h-5 w-5" />
             <span className="sr-only">Back to Products</span>
           </Link>
@@ -488,7 +499,7 @@ export default function EditProductPage() {
 
               <div className="flex justify-end gap-2">
                 <Button type="button" variant="outline" asChild disabled={isSubmitting}>
-                  <Link href="/products">Cancel</Link>
+                  <Link href={backToProductsUrl}>Cancel</Link>
                 </Button>
                 <Button type="submit" disabled={isSubmitting || isLoadingProduct || isLoadingSession}>
                   {(isSubmitting || isLoadingProduct || isLoadingSession) && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}

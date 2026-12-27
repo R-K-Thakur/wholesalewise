@@ -36,7 +36,9 @@ export function SalesListClientContent({ sales: initialSales, initialRole }: Sal
   const { toast } = useToast();
   const [sales, setSales] = React.useState<Sale[]>(initialSales);
   const [currentPage, setCurrentPage] = React.useState(1);
+  const [pageJumpInput, setPageJumpInput] = React.useState("");
   const [itemsPerPage, setItemsPerPage] = React.useState(DEFAULT_ITEMS_PER_PAGE);
+  const hasHydratedRef = React.useRef(false);
   const [isMounted, setIsMounted] = React.useState(false);
   const [session, setSession] = React.useState<SessionData | null>(initialRole ? ({ role: initialRole } as any) : null);
 
@@ -45,6 +47,16 @@ export function SalesListClientContent({ sales: initialSales, initialRole }: Sal
   const [saleToDelete, setSaleToDelete] = React.useState<Sale | null>(null);
   const [isDeleting, setIsDeleting] = React.useState(false);
 
+  const syncPageInUrl = React.useCallback((page: number) => {
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    if (page <= 1) {
+      url.searchParams.delete("page");
+    } else {
+      url.searchParams.set("page", String(page));
+    }
+    window.history.replaceState(null, "", url.pathname + url.search);
+  }, []);
 
   React.useEffect(() => {
     setIsMounted(true);
@@ -59,26 +71,54 @@ export function SalesListClientContent({ sales: initialSales, initialRole }: Sal
     if (storedItemsPerPage) {
       setItemsPerPage(parseInt(storedItemsPerPage, 10) || DEFAULT_ITEMS_PER_PAGE);
     }
+
+    // Restore current page from URL (?page=N) so reloads, edits & deletes stay on the same page
+    if (typeof window !== "undefined") {
+      const pageParam = parseInt(new URLSearchParams(window.location.search).get("page") || "1", 10);
+      if (Number.isFinite(pageParam) && pageParam > 1) {
+        setCurrentPage(pageParam);
+      }
+    }
+    hasHydratedRef.current = true;
   }, [initialRole]);
 
+  // Keep current page intact when sales list refreshes after a delete or edit
   React.useEffect(() => {
     setSales(initialSales);
-    setCurrentPage(1);
   }, [initialSales]);
 
+  const totalPages = Math.max(1, Math.ceil(sales.length / itemsPerPage));
+  const safeCurrentPage = Math.min(Math.max(1, currentPage), totalPages);
 
-  const totalPages = Math.ceil(sales.length / itemsPerPage);
+  React.useEffect(() => {
+    if (!hasHydratedRef.current) return;
+    if (currentPage !== safeCurrentPage) {
+      setCurrentPage(safeCurrentPage);
+      syncPageInUrl(safeCurrentPage);
+    }
+  }, [currentPage, safeCurrentPage, syncPageInUrl]);
+
   const paginatedSales = sales.slice(
-    (currentPage - 1) * itemsPerPage,
-    currentPage * itemsPerPage
+    (safeCurrentPage - 1) * itemsPerPage,
+    safeCurrentPage * itemsPerPage
   );
 
-  const handleNextPage = () => {
-    setCurrentPage((prev) => Math.min(prev + 1, totalPages));
+  const goToPage = (targetPage: number) => {
+    const clamped = Math.min(Math.max(1, targetPage), totalPages);
+    setCurrentPage(clamped);
+    syncPageInUrl(clamped);
   };
 
-  const handlePrevPage = () => {
-    setCurrentPage((prev) => Math.max(prev - 1, 1));
+  const handleNextPage = () => goToPage(safeCurrentPage + 1);
+  const handlePrevPage = () => goToPage(safeCurrentPage - 1);
+
+  const handlePageJumpSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsed = parseInt(pageJumpInput, 10);
+    if (!Number.isNaN(parsed)) {
+      goToPage(parsed);
+      setPageJumpInput("");
+    }
   };
 
   const getStatusBadgeVariant = (status: Sale['paymentStatus']): "default" | "secondary" | "destructive" => {
@@ -143,7 +183,7 @@ export function SalesListClientContent({ sales: initialSales, initialRole }: Sal
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5 flex-wrap">
                   <Link
-                    href={`/sales/${sale.id}`}
+                    href={safeCurrentPage > 1 ? `/sales/${sale.id}?page=${safeCurrentPage}` : `/sales/${sale.id}`}
                     className="font-semibold text-sm text-foreground hover:text-primary truncate"
                   >
                     {sale.customerName || "Walk-in Customer"}
@@ -187,7 +227,7 @@ export function SalesListClientContent({ sales: initialSales, initialRole }: Sal
 
             <div className="flex items-center gap-2">
               <Button variant="outline" size="sm" asChild className="flex-1 h-9 text-xs font-medium">
-                <Link href={`/sales/${sale.id}`}>View / Print Bill</Link>
+                <Link href={safeCurrentPage > 1 ? `/sales/${sale.id}?page=${safeCurrentPage}` : `/sales/${sale.id}`}>View / Print Bill</Link>
               </Button>
               {session?.role === 'owner' && (
                 <Button
@@ -265,7 +305,7 @@ export function SalesListClientContent({ sales: initialSales, initialRole }: Sal
                 </td>
                 <td className="px-4 py-4 whitespace-nowrap text-sm font-medium text-center space-x-1">
                   <Button variant="outline" size="sm" asChild>
-                    <Link href={`/sales/${sale.id}`}>View Details</Link>
+                    <Link href={safeCurrentPage > 1 ? `/sales/${sale.id}?page=${safeCurrentPage}` : `/sales/${sale.id}`}>View Details</Link>
                   </Button>
                   {session?.role === 'owner' && (
                     <Button
@@ -297,16 +337,34 @@ export function SalesListClientContent({ sales: initialSales, initialRole }: Sal
         </table>
       </div>
 
-      {sales.length > itemsPerPage && (
-        <div className="mt-4 flex items-center justify-between">
+      {totalPages > 1 && (
+        <div className="mt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <p className="text-sm text-muted-foreground">
-            Page {currentPage} of {totalPages}
+            Page {safeCurrentPage} of {totalPages} ({sales.length} total bills)
           </p>
-          <div className="flex gap-2">
-            <Button variant="outline" size="sm" onClick={handlePrevPage} disabled={currentPage === 1}>
+          <div className="flex flex-wrap items-center gap-2">
+            {totalPages > 2 && (
+              <form onSubmit={handlePageJumpSubmit} className="flex items-center gap-1.5 mr-1">
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  max={totalPages}
+                  value={pageJumpInput}
+                  onChange={(e) => setPageJumpInput(e.target.value)}
+                  placeholder="Page #"
+                  className="h-8 w-20 rounded-md border border-input bg-background px-2 text-xs"
+                  aria-label="Go to page number"
+                />
+                <Button type="submit" variant="outline" size="sm" className="h-8 px-2.5 text-xs">
+                  Go
+                </Button>
+              </form>
+            )}
+            <Button variant="outline" size="sm" onClick={handlePrevPage} disabled={safeCurrentPage === 1}>
               <ChevronLeft className="h-4 w-4 mr-1" /> Previous
             </Button>
-            <Button variant="outline" size="sm" onClick={handleNextPage} disabled={currentPage === totalPages}>
+            <Button variant="outline" size="sm" onClick={handleNextPage} disabled={safeCurrentPage === totalPages}>
               Next <ChevronRight className="h-4 w-4 ml-1" />
             </Button>
           </div>

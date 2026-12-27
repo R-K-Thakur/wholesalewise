@@ -148,11 +148,16 @@ export default function SaleDetailPage() {
   const [returnsHistory, setReturnsHistory] = useState<SaleReturn[]>([]);
 
   const [pageUrlForQr, setPageUrlForQr] = useState<string>("");
+  const [backToSalesUrl, setBackToSalesUrl] = useState<string>("/sales");
 
   useEffect(() => {
     setIsMounted(true);
     if (typeof window !== "undefined") {
       setPageUrlForQr(window.location.href);
+      const pageParam = parseInt(new URLSearchParams(window.location.search).get("page") || "1", 10);
+      if (Number.isFinite(pageParam) && pageParam > 1) {
+        setBackToSalesUrl(`/sales?page=${pageParam}`);
+      }
     }
   }, [saleId]);
 
@@ -1214,7 +1219,7 @@ export default function SaleDetailPage() {
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div className="flex items-center gap-4">
           <Button variant="outline" size="icon" asChild>
-            <Link href="/sales">
+            <Link href={backToSalesUrl}>
               <ArrowLeft className="h-5 w-5" />
               <span className="sr-only">Back to Sales</span>
             </Link>

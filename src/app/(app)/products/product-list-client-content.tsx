@@ -58,7 +58,9 @@ export function ProductListClientContent({ products: initialProducts, initialRol
   const [isSubmittingStock, setIsSubmittingStock] = React.useState(false);
 
   const [currentPage, setCurrentPage] = React.useState(1);
+  const [pageJumpInput, setPageJumpInput] = React.useState("");
   const [itemsPerPage, setItemsPerPage] = React.useState(DEFAULT_ITEMS_PER_PAGE);
+  const hasHydratedRef = React.useRef(false);
   
   const isOwner = initialRole === 'owner';
   const [session, setSession] = React.useState<SessionData | null>(initialRole ? ({ role: initialRole } as any) : null);
@@ -67,6 +69,17 @@ export function ProductListClientContent({ products: initialProducts, initialRol
 
   const [showPurchasePriceColumn, setShowPurchasePriceColumn] = React.useState(isOwner);
   const [tableColSpan, setTableColSpan] = React.useState(isOwner ? 8 : 7);
+
+  const syncPageInUrl = React.useCallback((page: number) => {
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    if (page <= 1) {
+      url.searchParams.delete("page");
+    } else {
+      url.searchParams.set("page", String(page));
+    }
+    window.history.replaceState(null, "", url.pathname + url.search);
+  }, []);
 
   React.useEffect(() => {
     setIsMounted(true);
@@ -90,6 +103,15 @@ export function ProductListClientContent({ products: initialProducts, initialRol
     if (storedItemsPerPage) {
       setItemsPerPage(parseInt(storedItemsPerPage, 10) || DEFAULT_ITEMS_PER_PAGE);
     }
+
+    // Restore current page from URL (?page=N) so edits, reloads & deletes stay on the same page
+    if (typeof window !== "undefined") {
+      const pageParam = parseInt(new URLSearchParams(window.location.search).get("page") || "1", 10);
+      if (Number.isFinite(pageParam) && pageParam > 1) {
+        setCurrentPage(pageParam);
+      }
+    }
+    hasHydratedRef.current = true;
   }, [initialRole]);
 
   const filteredProducts = React.useMemo(() => {
@@ -103,9 +125,11 @@ export function ProductListClientContent({ products: initialProducts, initialRol
     );
   }, [initialProducts, searchTerm]);
 
-  React.useEffect(() => {
-    setCurrentPage(1); 
-  }, [searchTerm, itemsPerPage]);
+  const handleSearchChange = (value: string) => {
+    setSearchTerm(value);
+    setCurrentPage(1);
+    syncPageInUrl(1);
+  };
 
 
   const handleDeleteClick = (product: Product) => {
@@ -177,18 +201,39 @@ export function ProductListClientContent({ products: initialProducts, initialRol
     setIsSubmittingStock(false);
   };
 
-  const totalPages = Math.ceil(filteredProducts.length / itemsPerPage);
+  const totalPages = Math.max(1, Math.ceil(filteredProducts.length / itemsPerPage));
+  const safeCurrentPage = Math.min(Math.max(1, currentPage), totalPages);
+
+  // If deleting the last item on the final page shrinks totalPages, clamp gracefully instead of jumping to page 1
+  React.useEffect(() => {
+    if (!hasHydratedRef.current) return;
+    if (currentPage !== safeCurrentPage) {
+      setCurrentPage(safeCurrentPage);
+      syncPageInUrl(safeCurrentPage);
+    }
+  }, [currentPage, safeCurrentPage, syncPageInUrl]);
+
   const paginatedProducts = filteredProducts.slice(
-    (currentPage - 1) * itemsPerPage,
-    currentPage * itemsPerPage
+    (safeCurrentPage - 1) * itemsPerPage,
+    safeCurrentPage * itemsPerPage
   );
 
-  const handleNextPage = () => {
-    setCurrentPage((prev) => Math.min(prev + 1, totalPages));
+  const goToPage = (targetPage: number) => {
+    const clamped = Math.min(Math.max(1, targetPage), totalPages);
+    setCurrentPage(clamped);
+    syncPageInUrl(clamped);
   };
 
-  const handlePrevPage = () => {
-    setCurrentPage((prev) => Math.max(prev - 1, 1));
+  const handleNextPage = () => goToPage(safeCurrentPage + 1);
+  const handlePrevPage = () => goToPage(safeCurrentPage - 1);
+
+  const handlePageJumpSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsed = parseInt(pageJumpInput, 10);
+    if (!Number.isNaN(parsed)) {
+      goToPage(parsed);
+      setPageJumpInput("");
+    }
   };
   
   if (!isMounted || !sessionLoaded) {
@@ -204,7 +249,7 @@ export function ProductListClientContent({ products: initialProducts, initialRol
             type="search"
             placeholder="Search products by name, category, or SKU..."
             value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
+            onChange={(e) => handleSearchChange(e.target.value)}
             className="pl-10 w-full md:w-1/2 lg:w-1/3"
           />
         </div>
@@ -259,7 +304,7 @@ export function ProductListClientContent({ products: initialProducts, initialRol
                 <PackagePlus className="h-3.5 w-3.5" /> Add Stock
               </Button>
               <Button variant="outline" size="sm" asChild className="h-9 px-3 text-xs gap-1">
-                <Link href={`/products/${product.id}/edit`}>
+                <Link href={safeCurrentPage > 1 ? `/products/${product.id}/edit?page=${safeCurrentPage}` : `/products/${product.id}/edit`}>
                   <Edit className="h-3.5 w-3.5" /> Edit
                 </Link>
               </Button>
@@ -338,7 +383,7 @@ export function ProductListClientContent({ products: initialProducts, initialRol
                     <PackagePlus className="h-4 w-4" />
                   </Button>
                   <Button variant="outline" size="sm" asChild title="Edit Product">
-                    <Link href={`/products/${product.id}/edit`}><Edit className="h-4 w-4" /></Link>
+                    <Link href={safeCurrentPage > 1 ? `/products/${product.id}/edit?page=${safeCurrentPage}` : `/products/${product.id}/edit`}><Edit className="h-4 w-4" /></Link>
                   </Button>
                   {session?.role === 'owner' && (
                     <Button 
@@ -373,15 +418,33 @@ export function ProductListClientContent({ products: initialProducts, initialRol
       </div>
 
       {totalPages > 1 && (
-        <div className="mt-4 flex items-center justify-between">
+        <div className="mt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <p className="text-sm text-muted-foreground">
-            Page {currentPage} of {totalPages} ({filteredProducts.length} total items)
+            Page {safeCurrentPage} of {totalPages} ({filteredProducts.length} total items)
           </p>
-          <div className="flex gap-2">
-            <Button variant="outline" size="sm" onClick={handlePrevPage} disabled={currentPage === 1}>
+          <div className="flex flex-wrap items-center gap-2">
+            {totalPages > 2 && (
+              <form onSubmit={handlePageJumpSubmit} className="flex items-center gap-1.5 mr-1">
+                <Input
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  max={totalPages}
+                  value={pageJumpInput}
+                  onChange={(e) => setPageJumpInput(e.target.value)}
+                  placeholder="Page #"
+                  className="h-8 w-20 text-xs"
+                  aria-label="Go to page number"
+                />
+                <Button type="submit" variant="outline" size="sm" className="h-8 px-2.5 text-xs">
+                  Go
+                </Button>
+              </form>
+            )}
+            <Button variant="outline" size="sm" onClick={handlePrevPage} disabled={safeCurrentPage === 1}>
               <ChevronLeft className="h-4 w-4 mr-1" /> Previous
             </Button>
-            <Button variant="outline" size="sm" onClick={handleNextPage} disabled={currentPage === totalPages}>
+            <Button variant="outline" size="sm" onClick={handleNextPage} disabled={safeCurrentPage === totalPages}>
               Next <ChevronRight className="h-4 w-4 ml-1" />
             </Button>
           </div>
