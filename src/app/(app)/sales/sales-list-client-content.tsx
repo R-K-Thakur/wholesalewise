@@ -45,6 +45,7 @@ export function SalesListClientContent({ sales: initialSales, initialRole }: Sal
   // State for delete confirmation
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = React.useState(false);
   const [saleToDelete, setSaleToDelete] = React.useState<Sale | null>(null);
+  const [restoreStockOnDelete, setRestoreStockOnDelete] = React.useState<boolean | null>(null);
   const [isDeleting, setIsDeleting] = React.useState(false);
 
   const syncPageInUrl = React.useCallback((page: number) => {
@@ -136,13 +137,14 @@ export function SalesListClientContent({ sales: initialSales, initialRole }: Sal
 
   const handleDeleteClick = (sale: Sale) => {
     setSaleToDelete(sale);
+    setRestoreStockOnDelete(null); // Require explicit choice every time
     setIsDeleteDialogOpen(true);
   };
 
   const confirmDelete = async () => {
-    if (!saleToDelete) return;
+    if (!saleToDelete || restoreStockOnDelete === null) return;
     setIsDeleting(true);
-    const result = await deleteSaleAction(saleToDelete.id);
+    const result = await deleteSaleAction(saleToDelete.id, restoreStockOnDelete);
     if (result.success) {
       toast({
         title: "Success!",
@@ -159,6 +161,7 @@ export function SalesListClientContent({ sales: initialSales, initialRole }: Sal
     setIsDeleting(false);
     setIsDeleteDialogOpen(false);
     setSaleToDelete(null);
+    setRestoreStockOnDelete(null);
   };
 
 
@@ -372,30 +375,106 @@ export function SalesListClientContent({ sales: initialSales, initialRole }: Sal
       )}
 
       {saleToDelete && (
-        <AlertDialog open={isDeleteDialogOpen} onOpenChange={setIsDeleteDialogOpen}>
+        <AlertDialog
+          open={isDeleteDialogOpen}
+          onOpenChange={(open) => {
+            setIsDeleteDialogOpen(open);
+            if (!open) {
+              setSaleToDelete(null);
+              setRestoreStockOnDelete(null);
+            }
+          }}
+        >
           <AlertDialogContent>
             <AlertDialogHeader>
               <div className="flex items-center gap-2">
                 <AlertTriangle className="h-6 w-6 text-destructive" />
                 <AlertDialogTitle>Delete Sale Record?</AlertDialogTitle>
               </div>
-              <AlertDialogDescription>
-                Are you sure you want to delete the sale record for "{saleToDelete.customerName || `ID: ${saleToDelete.id.substring(0, 8)}...`}" on {new Date(saleToDelete.saleDate).toLocaleDateString()}?
-                This action cannot be undone and will restore the stock for the items sold in this transaction.
+              <AlertDialogDescription asChild>
+                <div className="space-y-3 text-sm text-muted-foreground">
+                  <p>
+                    Delete the sale record for <strong className="text-foreground">&quot;{saleToDelete.customerName || `ID: ${saleToDelete.id.substring(0, 8)}...`}&quot;</strong> on{" "}
+                    <strong className="text-foreground">{new Date(saleToDelete.saleDate).toLocaleDateString()}</strong>? This action cannot be undone.
+                  </p>
+
+                  <div className="space-y-2 pt-1">
+                    <p className="font-semibold text-foreground text-xs uppercase tracking-wide">
+                      Do you want to add the products back to inventory?
+                    </p>
+                    <label
+                      className={cn(
+                        "flex items-start gap-2.5 rounded-lg border p-3 cursor-pointer transition-colors",
+                        restoreStockOnDelete === true
+                          ? "border-primary bg-primary/10 text-foreground"
+                          : "border-border hover:bg-muted/50"
+                      )}
+                    >
+                      <input
+                        type="radio"
+                        name="restoreStockChoice"
+                        checked={restoreStockOnDelete === true}
+                        onChange={() => setRestoreStockOnDelete(true)}
+                        className="mt-0.5 h-4 w-4 accent-primary cursor-pointer"
+                      />
+                      <div>
+                        <p className="font-semibold text-foreground text-sm leading-tight">
+                          Yes, restore stock to inventory
+                        </p>
+                        <p className="text-xs text-muted-foreground mt-0.5">
+                          Use for mistaken or cancelled bills where items are still in the shop.
+                        </p>
+                      </div>
+                    </label>
+
+                    <label
+                      className={cn(
+                        "flex items-start gap-2.5 rounded-lg border p-3 cursor-pointer transition-colors",
+                        restoreStockOnDelete === false
+                          ? "border-destructive bg-destructive/10 text-foreground"
+                          : "border-border hover:bg-muted/50"
+                      )}
+                    >
+                      <input
+                        type="radio"
+                        name="restoreStockChoice"
+                        checked={restoreStockOnDelete === false}
+                        onChange={() => setRestoreStockOnDelete(false)}
+                        className="mt-0.5 h-4 w-4 accent-destructive cursor-pointer"
+                      />
+                      <div>
+                        <p className="font-semibold text-foreground text-sm leading-tight">
+                          No, do NOT add stock back
+                        </p>
+                        <p className="text-xs text-muted-foreground mt-0.5">
+                          Use for test bills or when inventory count should stay unchanged.
+                        </p>
+                      </div>
+                    </label>
+                  </div>
+                </div>
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
-              <AlertDialogCancel onClick={() => { setIsDeleteDialogOpen(false); setSaleToDelete(null); }} disabled={isDeleting}>
+              <AlertDialogCancel
+                onClick={() => {
+                  setIsDeleteDialogOpen(false);
+                  setSaleToDelete(null);
+                  setRestoreStockOnDelete(null);
+                }}
+                disabled={isDeleting}
+              >
                 Cancel
               </AlertDialogCancel>
-              <AlertDialogAction
+              <Button
+                type="button"
+                variant="destructive"
                 onClick={confirmDelete}
-                disabled={isDeleting}
-                className="bg-destructive hover:bg-destructive/90 text-destructive-foreground"
+                disabled={isDeleting || restoreStockOnDelete === null}
               >
                 {isDeleting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
                 Delete Sale
-              </AlertDialogAction>
+              </Button>
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>

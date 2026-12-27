@@ -712,7 +712,10 @@ export async function recordAdditionalPaymentAction(
 }
 
 
-export async function deleteSaleAction(saleId: string): Promise<{ success: boolean; message: string }> {
+export async function deleteSaleAction(
+  saleId: string,
+  restoreStock: boolean = true
+): Promise<{ success: boolean; message: string }> {
   const session = await getSession();
   if (!session) {
     return { success: false, message: 'Unauthorized: You must be logged in.' };
@@ -723,7 +726,7 @@ export async function deleteSaleAction(saleId: string): Promise<{ success: boole
 
   const userEmail = session.email;
   const userName = session.name;
-  console.log(`[deleteSaleAction] Deleting sale ID: ${saleId}. User: ${userName} (${userEmail})`);
+  console.log(`[deleteSaleAction] Deleting sale ID: ${saleId}. Restore stock: ${restoreStock}. User: ${userName} (${userEmail})`);
 
   const saleRef = doc(db, SALES_COLLECTION, saleId);
   const nowISO = Timestamp.now().toDate().toISOString();
@@ -747,74 +750,79 @@ export async function deleteSaleAction(saleId: string): Promise<{ success: boole
         customerSnap = await transaction.get(customerRef);
       }
 
-      // READ & PREPARE: products (aggregate per unique productId so duplicate rows restore correctly)
-      const uniqueProductIds = Array.from(
-        new Set(
-          saleData.items
-            .map((item) => item.productId?.trim())
-            .filter((id): id is string => Boolean(id))
-        )
-      );
-
-      const productMap = new Map<string, { ref: any; data: Product; currentStock: number }>();
-      for (const pid of uniqueProductIds) {
-        const productRef = doc(db, PRODUCTS_COLLECTION, pid);
-        const productDoc = await transaction.get(productRef);
-        if (!productDoc.exists()) {
-          console.warn(`Product ID ${pid} from deleted sale ${saleId} not found. Stock cannot be restored for this item.`);
-          continue;
-        }
-        const productData = productDoc.data() as Product;
-        const currentStock = Number(productData.quantityInStock);
-        productMap.set(pid, {
-          ref: productRef,
-          data: productData,
-          currentStock: Number.isFinite(currentStock) ? currentStock : 0,
-        });
-      }
-
-      const qtyToRestoreByProduct = new Map<string, number>();
-      for (const item of saleData.items) {
-        const pid = item.productId?.trim();
-        if (!pid) {
-          console.log(`[deleteSaleAction] Item "${item.productNameSnapshot}" in sale ${saleId} is unlisted. Skipping stock restoration.`);
-          continue;
-        }
-        const entry = productMap.get(pid);
-        if (!entry) continue;
-
-        const productData = entry.data;
-        let quantityToRestoreInBaseUnits = Number(item.quantitySold) || 0;
-        const convFactor =
-          typeof productData.purchaseUnitConversionFactor === 'number' && productData.purchaseUnitConversionFactor > 0
-            ? productData.purchaseUnitConversionFactor
-            : 1;
-        if (item.soldUnit === productData.purchaseUnit && productData.baseUnit !== productData.purchaseUnit) {
-          quantityToRestoreInBaseUnits = quantityToRestoreInBaseUnits * convFactor;
-        }
-
-        qtyToRestoreByProduct.set(
-          pid,
-          parseFloat(((qtyToRestoreByProduct.get(pid) || 0) + quantityToRestoreInBaseUnits).toFixed(4))
+      // Only restore sold product quantities back into inventory if requested
+      if (restoreStock) {
+        // READ & PREPARE: products (aggregate per unique productId so duplicate rows restore correctly)
+        const uniqueProductIds = Array.from(
+          new Set(
+            saleData.items
+              .map((item) => item.productId?.trim())
+              .filter((id): id is string => Boolean(id))
+          )
         );
-      }
 
-      const productsToUpdate: Array<{ ref: any; newStock: number; id: string; qtyRestored: number }> = [];
-      for (const [pid, qtyRestored] of qtyToRestoreByProduct.entries()) {
-        const entry = productMap.get(pid)!;
-        const newStockInBaseUnits = parseFloat((entry.currentStock + qtyRestored).toFixed(4));
-        productsToUpdate.push({ ref: entry.ref, newStock: newStockInBaseUnits, id: pid, qtyRestored });
-      }
+        const productMap = new Map<string, { ref: any; data: Product; currentStock: number }>();
+        for (const pid of uniqueProductIds) {
+          const productRef = doc(db, PRODUCTS_COLLECTION, pid);
+          const productDoc = await transaction.get(productRef);
+          if (!productDoc.exists()) {
+            console.warn(`Product ID ${pid} from deleted sale ${saleId} not found. Stock cannot be restored for this item.`);
+            continue;
+          }
+          const productData = productDoc.data() as Product;
+          const currentStock = Number(productData.quantityInStock);
+          productMap.set(pid, {
+            ref: productRef,
+            data: productData,
+            currentStock: Number.isFinite(currentStock) ? currentStock : 0,
+          });
+        }
 
-      // WRITE: products
-      for (const p of productsToUpdate) {
-        transaction.update(p.ref, {
-          quantityInStock: p.newStock,
-          updatedAt: nowISO,
-          lastStockUpdateByEmail: userEmail,
-          lastStockUpdateByName: userName,
-        });
-        console.log(`[deleteSaleAction] Restored ${p.qtyRestored} (base units) to product ${p.id}. New stock: ${p.newStock}`);
+        const qtyToRestoreByProduct = new Map<string, number>();
+        for (const item of saleData.items) {
+          const pid = item.productId?.trim();
+          if (!pid) {
+            console.log(`[deleteSaleAction] Item "${item.productNameSnapshot}" in sale ${saleId} is unlisted. Skipping stock restoration.`);
+            continue;
+          }
+          const entry = productMap.get(pid);
+          if (!entry) continue;
+
+          const productData = entry.data;
+          let quantityToRestoreInBaseUnits = Number(item.quantitySold) || 0;
+          const convFactor =
+            typeof productData.purchaseUnitConversionFactor === 'number' && productData.purchaseUnitConversionFactor > 0
+              ? productData.purchaseUnitConversionFactor
+              : 1;
+          if (item.soldUnit === productData.purchaseUnit && productData.baseUnit !== productData.purchaseUnit) {
+            quantityToRestoreInBaseUnits = quantityToRestoreInBaseUnits * convFactor;
+          }
+
+          qtyToRestoreByProduct.set(
+            pid,
+            parseFloat(((qtyToRestoreByProduct.get(pid) || 0) + quantityToRestoreInBaseUnits).toFixed(4))
+          );
+        }
+
+        const productsToUpdate: Array<{ ref: any; newStock: number; id: string; qtyRestored: number }> = [];
+        for (const [pid, qtyRestored] of qtyToRestoreByProduct.entries()) {
+          const entry = productMap.get(pid)!;
+          const newStockInBaseUnits = parseFloat((entry.currentStock + qtyRestored).toFixed(4));
+          productsToUpdate.push({ ref: entry.ref, newStock: newStockInBaseUnits, id: pid, qtyRestored });
+        }
+
+        // WRITE: products
+        for (const p of productsToUpdate) {
+          transaction.update(p.ref, {
+            quantityInStock: p.newStock,
+            updatedAt: nowISO,
+            lastStockUpdateByEmail: userEmail,
+            lastStockUpdateByName: userName,
+          });
+          console.log(`[deleteSaleAction] Restored ${p.qtyRestored} (base units) to product ${p.id}. New stock: ${p.newStock}`);
+        }
+      } else {
+        console.log(`[deleteSaleAction] Skipping stock restoration for sale ${saleId} per user choice.`);
       }
 
       // WRITE: customer adjustment if linked
@@ -856,21 +864,28 @@ export async function deleteSaleAction(saleId: string): Promise<{ success: boole
     });
 
     invalidateMemoryCache('sales');
-    invalidateMemoryCache('products');
     invalidateMemoryCache('customers');
     revalidateTag('sales');
-    revalidateTag('products');
     revalidateTag('customers');
+    if (restoreStock) {
+      invalidateMemoryCache('products');
+      revalidateTag('products');
+      revalidatePath('/products');
+      revalidatePath('/alerts');
+    }
     revalidatePath('/sales');
     revalidatePath('/customers');
     if (customerIdForReval) {
       revalidatePath(`/customers/${customerIdForReval}`);
     }
-    revalidatePath('/products');
-    revalidatePath('/alerts');
     revalidatePath('/dashboard');
 
-    return { success: true, message: 'Sale deleted successfully and product stock (for listed items) restored.' };
+    return {
+      success: true,
+      message: restoreStock
+        ? 'Sale deleted successfully and sold products restored to inventory.'
+        : 'Sale deleted successfully. Inventory stock was left unchanged.',
+    };
   } catch (error) {
     console.error(`Error deleting sale ${saleId}:`, error);
     return { success: false, message: `Failed to delete sale: ${error instanceof Error ? error.message : 'Unknown error'}` };
