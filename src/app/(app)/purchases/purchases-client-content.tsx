@@ -288,7 +288,73 @@ export function PurchasesClientContent({ initialBills, userRole }: PurchasesClie
           </div>
         </CardHeader>
         <CardContent>
-          <div className="rounded-md border">
+          {/* Mobile App Card View (Android / iOS) */}
+          <div className="md:hidden space-y-2.5">
+            {filteredBills.length === 0 ? (
+              <div className="py-8 text-center text-sm text-muted-foreground border rounded-lg border-dashed space-y-2">
+                <p>{bills.length === 0 ? "No purchase bills recorded yet." : "No matching purchase bills."}</p>
+                {bills.length === 0 && (
+                  <Button asChild size="sm" variant="outline">
+                    <Link href="/purchases/new">Record First Inward Purchase</Link>
+                  </Button>
+                )}
+              </div>
+            ) : (
+              filteredBills.map((bill) => (
+                <div key={`mob-${bill.id}`} className="rounded-xl border bg-card p-3.5 shadow-xs space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-semibold text-sm text-foreground truncate">{bill.supplierName}</p>
+                      <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                        <span className="font-mono text-[10px] bg-muted px-1.5 py-0.5 rounded">
+                          {bill.invoiceNumber || `BILL-${bill.id.slice(0, 6).toUpperCase()}`}
+                        </span>
+                        <span className="text-[11px] text-muted-foreground">{formatDisplayDate(bill.purchaseDate)}</span>
+                      </div>
+                    </div>
+                    {getStatusBadge(bill.paymentStatus, bill.amountDue)}
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 rounded-lg bg-muted/40 p-2 text-center">
+                    <div>
+                      <p className="text-[10px] text-muted-foreground uppercase">Total</p>
+                      <p className="text-xs font-bold">Rs. {bill.totalAmount.toFixed(0)}</p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] text-muted-foreground uppercase">Paid</p>
+                      <p className="text-xs font-semibold">Rs. {bill.amountPaid.toFixed(0)}</p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] text-muted-foreground uppercase">Items</p>
+                      <p className="text-xs font-semibold">{bill.items?.length || 0}</p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <Button asChild variant="outline" size="sm" className="flex-1 h-9 text-xs gap-1">
+                      <Link href={`/purchases/${bill.id}`}>
+                        <Eye className="h-3.5 w-3.5" /> View Slip
+                      </Link>
+                    </Button>
+                    {userRole === 'owner' && (
+                      <Button
+                        variant="destructive"
+                        size="icon"
+                        className="h-9 w-9 shrink-0"
+                        title="Delete Purchase Bill"
+                        onClick={() => setBillToDelete(bill)}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          {/* Desktop Table View (Windows / Tablet) */}
+          <div className="hidden md:block rounded-md border overflow-x-auto">
             <Table>
               <TableHeader>
                 <TableRow>

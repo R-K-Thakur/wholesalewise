@@ -124,32 +124,95 @@ export function SalesListClientContent({ sales: initialSales, initialRole }: Sal
 
   if (!isMounted) {
     return (
-      <div className="overflow-x-auto">
-        <table className="min-w-full divide-y divide-border">
-          <thead className="bg-muted/50">
-            <tr>
-              <th className="px-4 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">Date</th>
-              <th className="px-4 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">Customer</th>
-              <th className="px-4 py-3 text-right text-xs font-medium text-muted-foreground uppercase tracking-wider">Total (Rs.)</th>
-              <th className="px-4 py-3 text-right text-xs font-medium text-muted-foreground uppercase tracking-wider">Paid (Rs.)</th>
-              <th className="px-4 py-3 text-right text-xs font-medium text-muted-foreground uppercase tracking-wider">Due (Rs.)</th>
-              <th className="px-4 py-3 text-center text-xs font-medium text-muted-foreground uppercase tracking-wider">Status</th>
-              <th className="px-4 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">Actions</th>
-            </tr>
-          </thead>
-          <tbody className="bg-card divide-y divide-border">
-            <tr>
-              <td colSpan={7} className="px-6 py-4 text-center text-sm text-muted-foreground">Loading sales records...</td>
-            </tr>
-          </tbody>
-        </table>
+      <div className="py-8 text-center text-sm text-muted-foreground">
+        Loading sales records...
       </div>
     );
   }
 
   return (
     <>
-      <div className="overflow-x-auto">
+      {/* Mobile App Card View (Android / iOS) */}
+      <div className="md:hidden space-y-2.5">
+        {paginatedSales.map((sale) => (
+          <div
+            key={`mob-${sale.id}`}
+            className="rounded-xl border bg-card p-3.5 shadow-xs space-y-2.5"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <Link
+                    href={`/sales/${sale.id}`}
+                    className="font-semibold text-sm text-foreground hover:text-primary truncate"
+                  >
+                    {sale.customerName || "Walk-in Customer"}
+                  </Link>
+                  <span
+                    className={cn(
+                      "text-[9px] px-1.5 py-0.5 rounded uppercase font-semibold shrink-0",
+                      sale.saleType === 'retail'
+                        ? "bg-purple-500/15 text-purple-700 dark:text-purple-300"
+                        : "bg-blue-500/15 text-blue-700 dark:text-blue-300"
+                    )}
+                  >
+                    {sale.saleType === 'retail' ? 'Retail' : 'Wholesale'}
+                  </span>
+                </div>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  {new Date(sale.saleDate).toLocaleDateString()}
+                </p>
+              </div>
+              <Badge variant={getStatusBadgeVariant(sale.paymentStatus)} className="capitalize text-[10px] shrink-0">
+                {sale.paymentStatus.replace('_', ' ')}
+              </Badge>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 rounded-lg bg-muted/40 p-2 text-center">
+              <div>
+                <p className="text-[10px] text-muted-foreground uppercase">Total</p>
+                <p className="text-xs font-bold text-foreground">Rs. {sale.totalAmount.toFixed(0)}</p>
+              </div>
+              <div>
+                <p className="text-[10px] text-muted-foreground uppercase">Paid</p>
+                <p className="text-xs font-semibold text-foreground">Rs. {sale.totalPaidAmount.toFixed(0)}</p>
+              </div>
+              <div>
+                <p className="text-[10px] text-muted-foreground uppercase">Due</p>
+                <p className={cn("text-xs font-bold", sale.totalAmountDue > 0 ? "text-destructive" : "text-green-600")}>
+                  Rs. {sale.totalAmountDue.toFixed(0)}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <Button variant="outline" size="sm" asChild className="flex-1 h-9 text-xs font-medium">
+                <Link href={`/sales/${sale.id}`}>View / Print Bill</Link>
+              </Button>
+              {session?.role === 'owner' && (
+                <Button
+                  variant="destructive"
+                  size="icon"
+                  className="h-9 w-9 shrink-0"
+                  onClick={() => handleDeleteClick(sale)}
+                  disabled={isDeleting}
+                  title="Delete Sale"
+                >
+                  {isDeleting && saleToDelete?.id === sale.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+                </Button>
+              )}
+            </div>
+          </div>
+        ))}
+        {sales.length === 0 && (
+          <div className="py-8 text-center text-sm text-muted-foreground border rounded-lg border-dashed">
+            No sales recorded yet.
+          </div>
+        )}
+      </div>
+
+      {/* Desktop Table View (Windows / Tablet) */}
+      <div className="hidden md:block overflow-x-auto">
         <table className="min-w-full divide-y divide-border">
           <thead className="bg-muted/50">
             <tr>

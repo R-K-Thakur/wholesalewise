@@ -210,7 +210,83 @@ export function ProductListClientContent({ products: initialProducts, initialRol
         </div>
       </div>
 
-      <div className="overflow-x-auto">
+      {/* Mobile App Card View (Android / iOS) */}
+      <div className="md:hidden space-y-2.5">
+        {paginatedProducts.map((product) => (
+          <div
+            key={`mob-${product.id}`}
+            className="rounded-xl border bg-card p-3.5 shadow-xs space-y-2.5"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="font-semibold text-sm text-foreground leading-snug">{product.name}</p>
+                <div className="flex items-center gap-1.5 flex-wrap mt-1">
+                  <span className="text-[11px] text-muted-foreground">{product.category}</span>
+                  {product.sku && (
+                    <span className="text-[10px] font-mono bg-muted text-muted-foreground px-1.5 py-0.5 rounded">
+                      SKU: {product.sku}
+                    </span>
+                  )}
+                </div>
+              </div>
+              <Badge
+                variant={product.quantityInStock <= (product.reorderThreshold || 0) ? "destructive" : "secondary"}
+                className="text-xs shrink-0 font-semibold"
+              >
+                {product.quantityInStock} {product.baseUnit}
+              </Badge>
+            </div>
+
+            <div className={cn("grid gap-2 rounded-lg bg-muted/40 p-2 text-center", showPurchasePriceColumn ? "grid-cols-3" : "grid-cols-2")}>
+              {showPurchasePriceColumn && (
+                <div>
+                  <p className="text-[10px] text-muted-foreground uppercase">Buy/{product.purchaseUnit}</p>
+                  <p className="text-xs font-semibold">Rs. {product.purchasePrice.toFixed(0)}</p>
+                </div>
+              )}
+              <div>
+                <p className="text-[10px] text-muted-foreground uppercase">Retail</p>
+                <p className="text-xs font-semibold">Rs. {product.retailPricePerBaseUnit.toFixed(0)}</p>
+              </div>
+              <div>
+                <p className="text-[10px] text-muted-foreground uppercase">Wholesale</p>
+                <p className="text-xs font-bold text-foreground">Rs. {product.wholesalePricePerBaseUnit.toFixed(0)}</p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <Button variant="outline" size="sm" onClick={() => handleAddStockClick(product)} className="flex-1 h-9 text-xs gap-1">
+                <PackagePlus className="h-3.5 w-3.5" /> Add Stock
+              </Button>
+              <Button variant="outline" size="sm" asChild className="h-9 px-3 text-xs gap-1">
+                <Link href={`/products/${product.id}/edit`}>
+                  <Edit className="h-3.5 w-3.5" /> Edit
+                </Link>
+              </Button>
+              {session?.role === 'owner' && (
+                <Button
+                  variant="destructive"
+                  size="icon"
+                  className="h-9 w-9 shrink-0"
+                  onClick={() => handleDeleteClick(product)}
+                  disabled={isDeleting && productToDelete?.id === product.id}
+                  title="Delete Product"
+                >
+                  {isDeleting && productToDelete?.id === product.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+                </Button>
+              )}
+            </div>
+          </div>
+        ))}
+        {filteredProducts.length === 0 && (
+          <div className="py-8 text-center text-sm text-muted-foreground border rounded-lg border-dashed">
+            {searchTerm ? `No products found matching "${searchTerm}".` : "No products found."}
+          </div>
+        )}
+      </div>
+
+      {/* Desktop Table View (Windows / Tablet) */}
+      <div className="hidden md:block overflow-x-auto">
         <table className="min-w-full divide-y divide-border">
           <thead className="bg-muted/50">
             <tr>

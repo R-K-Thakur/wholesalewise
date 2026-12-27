@@ -164,8 +164,8 @@ export function CustomersClientContent({ initialCustomers }: CustomersClientCont
   return (
     <div className="space-y-6">
       {/* Metric Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <Card className="border-l-4 border-l-destructive shadow-sm">
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-4">
+        <Card className="col-span-2 sm:col-span-1 border-l-4 border-l-destructive shadow-sm">
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">Total Outstanding Due</CardTitle>
             <IndianRupee className="h-4 w-4 text-destructive" />
@@ -257,8 +257,81 @@ export function CustomersClientContent({ initialCustomers }: CustomersClientCont
         </div>
       </div>
 
-      {/* Customers Table */}
-      <div className="border rounded-lg overflow-x-auto bg-card shadow-sm">
+      {/* Mobile App Card View (Android / iOS) */}
+      <div className="md:hidden space-y-2.5">
+        {filteredCustomers.map((cust) => {
+          const hasDue = cust.totalDue > 0.001;
+          return (
+            <div key={`mob-${cust.id}`} className="rounded-xl border bg-card p-3.5 shadow-xs space-y-2.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <Link
+                    href={`/customers/${cust.id}`}
+                    className="font-semibold text-sm text-foreground hover:text-primary flex items-center gap-1.5"
+                  >
+                    <User className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                    <span className="truncate">{cust.name}</span>
+                  </Link>
+                  {cust.phone && (
+                    <a
+                      href={`tel:${cust.phone}`}
+                      className="text-xs text-muted-foreground mt-0.5 flex items-center gap-1 hover:text-primary"
+                    >
+                      <Phone className="h-3 w-3" /> {cust.phone}
+                    </a>
+                  )}
+                </div>
+                {hasDue ? (
+                  <Badge variant="destructive" className="text-xs font-bold shrink-0">
+                    Due Rs. {cust.totalDue.toFixed(0)}
+                  </Badge>
+                ) : (
+                  <Badge variant="secondary" className="text-[10px] text-green-600 dark:text-green-400 bg-green-50 dark:bg-green-950/30 border-green-200 shrink-0">
+                    <CheckCircle2 className="h-3 w-3 mr-0.5" /> Settled
+                  </Badge>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 rounded-lg bg-muted/40 p-2 text-center">
+                <div>
+                  <p className="text-[10px] text-muted-foreground uppercase">Purchases</p>
+                  <p className="text-xs font-semibold">Rs. {cust.totalPurchases.toFixed(0)}</p>
+                </div>
+                <div>
+                  <p className="text-[10px] text-muted-foreground uppercase">Paid</p>
+                  <p className="text-xs font-semibold text-green-600">Rs. {cust.totalPaid.toFixed(0)}</p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {hasDue && (
+                  <Button
+                    variant="default"
+                    size="sm"
+                    className="flex-1 h-9 text-xs bg-emerald-600 hover:bg-emerald-700 text-white"
+                    onClick={() => handleOpenCollectPayment(cust)}
+                  >
+                    <Receipt className="h-3.5 w-3.5 mr-1" /> Settle Due
+                  </Button>
+                )}
+                <Button variant="outline" size="sm" asChild className={cn("h-9 text-xs", !hasDue && "flex-1")}>
+                  <Link href={`/customers/${cust.id}`}>
+                    Ledger <ArrowRight className="h-3.5 w-3.5 ml-1" />
+                  </Link>
+                </Button>
+              </div>
+            </div>
+          );
+        })}
+        {filteredCustomers.length === 0 && (
+          <div className="py-8 text-center text-sm text-muted-foreground border rounded-lg border-dashed">
+            {searchTerm ? "No customers match your search query." : "No customer profiles found."}
+          </div>
+        )}
+      </div>
+
+      {/* Desktop Customers Table (Windows / Tablet) */}
+      <div className="hidden md:block border rounded-lg overflow-x-auto bg-card shadow-sm">
         <table className="min-w-full divide-y divide-border">
           <thead className="bg-muted/50">
             <tr>

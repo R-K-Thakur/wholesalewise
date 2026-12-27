@@ -84,9 +84,33 @@
   * {
     @apply border-border;
   }
+  html,
+  body {
+    max-width: 100%;
+    overflow-x: hidden;
+    -webkit-tap-highlight-color: transparent;
+  }
   body {
     @apply bg-background text-foreground font-body;
   }
+}
+
+/* Prevent iOS Safari auto-zoom when tapping form fields on phones */
+@media screen and (max-width: 767px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+/* Clean horizontal swipe bars on mobile */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 /* ==================== Cross-Platform Direct Bill Printing (Windows / Android / iOS) ==================== */

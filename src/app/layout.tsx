@@ -1,12 +1,27 @@
 
-import type {Metadata} from 'next';
+import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import { Toaster } from "@/components/ui/toaster";
 import Script from 'next/script'; // Import Script
 
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  viewportFit: 'cover',
+  themeColor: [
+    { media: '(prefers-color-scheme: light)', color: '#f0f0f5' },
+    { media: '(prefers-color-scheme: dark)', color: '#17171c' },
+  ],
+};
+
 export const metadata: Metadata = {
   title: 'WholesaleWise',
   description: 'Stock management for wholesale and retail shops',
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'default',
+    title: 'WholesaleWise',
+  },
 };
 
 const THEME_STORAGE_KEY = "app-theme";

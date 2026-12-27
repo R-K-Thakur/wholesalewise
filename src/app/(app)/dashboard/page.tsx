@@ -128,7 +128,7 @@ export default async function DashboardPage() {
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 pb-1 border-b border-border/60">
+        <div className="flex flex-nowrap overflow-x-auto no-scrollbar md:flex-wrap items-center gap-1.5 pb-1.5 border-b border-border/60 -mx-3 px-3 md:mx-0 md:px-0">
           <Button asChild size="sm" className="h-8 gap-1.5 text-xs font-semibold px-3 shrink-0">
             <Link href="/sales/new">
               <IndianRupee className="h-3.5 w-3.5" />
@@ -173,7 +173,7 @@ export default async function DashboardPage() {
          <PendingPurchasePriceWidget products={products} />
       )}
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-5">
         {userRole !== 'staff' && (
           <SensitiveStatCard
             title="Total Revenue"
