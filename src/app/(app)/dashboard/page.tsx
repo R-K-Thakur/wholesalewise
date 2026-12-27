@@ -16,6 +16,7 @@ import { PurchaseHistoryChart } from "./purchase-history-chart";
 import { RecentActivityWidget } from "./recent-activity-widget";
 import { PendingPurchasePriceWidget } from "./pending-purchase-price-widget";
 import { PrintLastBillButton } from "./print-last-bill-button";
+import { SensitiveStatCard } from "./sensitive-stat-card";
 
 
 export default async function DashboardPage() {
@@ -174,34 +175,19 @@ export default async function DashboardPage() {
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
         {userRole !== 'staff' && (
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">Total Revenue</CardTitle>
-              <IndianRupee className="h-5 w-5 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold">
-                Rs. {summaryData.totalRevenue.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-              </div>
-            </CardContent>
-          </Card>
+          <SensitiveStatCard
+            title="Total Revenue"
+            amount={summaryData.totalRevenue}
+            variant="revenue"
+          />
         )}
-        <Link href="/customers" className="hover:shadow-md transition-shadow duration-200 rounded-lg block hover:cursor-pointer">
-          <Card className="h-full border-l-4 border-l-destructive">
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">Customer Dues</CardTitle>
-              <Users className="h-5 w-5 text-destructive" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold text-destructive">
-                Rs. {totalCustomerDues.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-              </div>
-              <p className="text-xs text-muted-foreground mt-1">
-                {customersWithDueCount} customer{customersWithDueCount === 1 ? '' : 's'} with due
-              </p>
-            </CardContent>
-          </Card>
-        </Link>
+        <SensitiveStatCard
+          title="Customer Dues"
+          amount={totalCustomerDues}
+          variant="dues"
+          href="/customers"
+          subtitle={`${customersWithDueCount} customer${customersWithDueCount === 1 ? '' : 's'} with due`}
+        />
         <Link href="/sales" className="hover:shadow-md transition-shadow duration-200 rounded-lg block hover:cursor-pointer">
           <Card className="h-full">
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
